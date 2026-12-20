@@ -1,0 +1,21 @@
+# Caddy holt und erneuert das HTTPS-Zertifikat (Let's Encrypt) automatisch.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Größere Uploads (Profilfotos, später Kassenbons) erlauben
+	request_body {
+		max_size 10MB
+	}
+
+	reverse_proxy server:8080
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
