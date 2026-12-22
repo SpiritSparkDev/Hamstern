@@ -6,6 +6,8 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import app.hamstern.domain.normalize
+import java.security.MessageDigest
 import java.time.Instant
 
 /**
@@ -51,15 +53,55 @@ data class Tables(
     @SerialName("layout_zone") val layoutZone: List<LayoutZone> = emptyList(),
 )
 
+fun Tables.sharedOnly(): Tables {
+    val lists = shoppingList.filter { it.visibility == Visibility.HOUSEHOLD }
+    val listIds = lists.mapTo(mutableSetOf()) { it.id }
+    val (items, hidden) = item.partition { it.listId in listIds }
+    val itemIds = items.mapTo(mutableSetOf()) { it.id }
+
+    // Selbst angelegte Produkte können den Namen eines privaten Artikels verraten ("Ring für Mia").
+    val sharedNames = items.mapTo(mutableSetOf()) { normalize(it.name) }
+    val hiddenNames = hidden.mapTo(mutableSetOf()) { normalize(it.name) } - sharedNames
+    val products = product.filter { it.createdBy == null || normalize(it.name) !in hiddenNames }
+    val productIds = products.mapTo(mutableSetOf()) { it.id }
+
+    // Eine laufende Aufnahme gehört noch dem Gerät, auf dem sie läuft.
+    val walks = walk.filter { it.endedAt != null }
+    val walkIds = walks.mapTo(mutableSetOf()) { it.id }
+    return copy(
+        product = products,
+        barcode = barcode.filter { it.productId in productIds },
+        shoppingList = lists,
+        item = items.map { if (it.productId == null || it.productId in productIds) it else it.copy(productId = null) },
+        itemChain = itemChain.filter { it.itemId in itemIds },
+        itemRequester = itemRequester.filter { it.itemId in itemIds },
+        walk = walks,
+        walkEvent = walkEvent.filter { it.walkId in walkIds && (it.itemId == null || it.itemId in itemIds) },
+    )
+}
+
 class ImportException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class Transfer(private val db: HamsternDb) {
     private val dao = db.transferDao()
+    private val compactJson = Json { encodeDefaults = true }
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true; prettyPrint = true }
 
     suspend fun export(meId: String?): String {
         val tables = db.withTransaction { readAll() }
         return json.encodeToString(Export.serializer(), Export(exportedAt = Instant.now(), meId = meId, tables = tables))
+    }
+
+    /** Nur, was der Haushalt sehen darf. Private Listen verlassen das Gerät nie. */
+    suspend fun exportShared(meId: String?): String {
+        val tables = db.withTransaction { readAll() }.sharedOnly()
+        return compactJson.encodeToString(Export.serializer(), Export(exportedAt = Instant.now(), meId = meId, tables = tables))
+    }
+
+    /** Ändert sich nur, wenn sich an den gemeinsamen Daten etwas geändert hat. */
+    suspend fun sharedFingerprint(): String {
+        val text = compactJson.encodeToString(Tables.serializer(), db.withTransaction { readAll() }.sharedOnly())
+        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     fun parse(text: String): Export {

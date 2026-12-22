@@ -134,6 +134,7 @@ CREATE INDEX shopping_list_household_idx ON shopping_list (household_id);
 
 -- only_at_chain: nur bei den Ketten aus item_chain kaufen, nirgends sonst.
 -- checked_store_id: Filiale, in der abgehakt wurde (Grundlage für spätere Preise).
+-- checked_chain_id: Kette, bei der abgehakt wurde, auch ohne Filiale. Daraus folgt, was es wo gibt.
 CREATE TABLE item (
     id               UUID PRIMARY KEY,
     list_id          UUID         NOT NULL REFERENCES shopping_list (id) ON DELETE CASCADE,
@@ -149,6 +150,7 @@ CREATE TABLE item (
     checked_by       UUID REFERENCES person (id),
     checked_at       TIMESTAMPTZ,
     checked_store_id UUID REFERENCES store (id),
+    checked_chain_id UUID REFERENCES chain (id),
     created_at       TIMESTAMPTZ  NOT NULL,
     updated_at       TIMESTAMPTZ  NOT NULL,
     deleted_at       TIMESTAMPTZ,

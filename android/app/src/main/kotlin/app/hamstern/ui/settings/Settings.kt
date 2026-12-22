@@ -109,43 +109,49 @@ fun SettingsScreen(ui: Ui, data: AppData) {
     }
     val import = rememberImport(ui) { ui.message(it ?: "Sicherung eingespielt") }
 
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Mehr", style = MaterialTheme.typography.headlineLarge) }
-        item {
-            SectionTitle("Haushalt") {
-                TextButton({ addingPerson = true }) {
-                    Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
-                    Text("Person", Modifier.padding(start = 6.dp))
-                }
-            }
-            Panel {
-                data.persons.sortedByDescending { it.id == data.meId }.forEach { p ->
-                    Row(Modifier.fillMaxWidth().clickable { renaming = p.id }.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Avatar(p, size = 36.dp)
-                        Text(if (p.id == data.meId) "${p.name} (du)" else p.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (p.id != data.meId) IconButton({ deleting = p.id }) { Ic(R.drawable.ic_trash, "${p.name} entfernen", Modifier.size(20.dp)) }
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        HamsternTopBar("Einstellungen", ui::back)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                SectionTitle("Haushalt") {
+                    TextButton({ addingPerson = true }) {
+                        Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
+                        Text("Person", Modifier.padding(start = 6.dp))
                     }
                 }
+                Panel {
+                    data.persons.sortedByDescending { it.id == data.meId }.forEach { p ->
+                        Row(Modifier.fillMaxWidth().clickable { renaming = p.id }.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                            Avatar(p, size = 36.dp)
+                            Text(if (p.id == data.meId) "${p.name} (du)" else p.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            if (p.id != data.meId) IconButton({ deleting = p.id }) { Ic(R.drawable.ic_trash, "${p.name} entfernen", Modifier.size(20.dp)) }
+                        }
+                    }
+                }
+                Text(
+                    "Personen kannst du bei „Auf Wunsch von“ auswählen. Damit andere die Listen auf ihrem eigenen Handy haben, kopple es unten.",
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Text(
-                "Personen kannst du bei „Auf Wunsch von“ auswählen. Gemeinsame Listen auf mehreren Handys kommen, sobald der Server läuft.",
-                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        item {
-            SectionTitle("Deine Daten", Modifier.padding(top = 10.dp))
-            Panel {
-                ActionRow(R.drawable.ic_download, "Sicherung speichern", "Alle Listen, Läden und Laufwege als JSON-Datei") { export.launch("hamstern-${LocalDate.now()}.json") }
-                ActionRow(R.drawable.ic_upload, "Sicherung einspielen", "Ergänzt deine Daten, die jeweils neuere Änderung gilt", import)
+            item {
+                SectionTitle("Gemeinsam nutzen", Modifier.padding(top = 10.dp))
+                Panel { ActionRow(R.drawable.ic_route, "Andere Handys", "Listen im WLAN abgleichen oder per Quick Share schicken") { ui.nav.navigate(Routes.SYNC) } }
             }
-            Text(
-                "Alles liegt nur auf diesem Handy. Speichere ab und zu eine Sicherung, bis der Server das übernimmt.",
-                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        item {
-            SectionTitle("Über Hamstern", Modifier.padding(top = 10.dp))
-            Panel { ActionRow(R.drawable.ic_package, "Lizenzen", "Version ${BuildConfig.VERSION_NAME}") { ui.nav.navigate(Routes.LICENSES) } }
+            item {
+                SectionTitle("Deine Daten", Modifier.padding(top = 10.dp))
+                Panel {
+                    ActionRow(R.drawable.ic_download, "Sicherung speichern", "Alle Listen, Läden und Laufwege als JSON-Datei") { export.launch("hamstern-${LocalDate.now()}.json") }
+                    ActionRow(R.drawable.ic_upload, "Sicherung einspielen", "Ergänzt deine Daten, die jeweils neuere Änderung gilt", import)
+                }
+                Text(
+                    "Deine Daten liegen nur auf deinen eigenen Geräten. Speichere ab und zu eine Sicherung, bis der Server das übernimmt.",
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item {
+                SectionTitle("Über Hamstern", Modifier.padding(top = 10.dp))
+                Panel { ActionRow(R.drawable.ic_package, "Lizenzen", "Version ${BuildConfig.VERSION_NAME}") { ui.nav.navigate(Routes.LICENSES) } }
+            }
         }
     }
 
@@ -159,7 +165,7 @@ fun SettingsScreen(ui: Ui, data: AppData) {
 }
 
 @Composable
-private fun ActionRow(icon: Int, title: String, text: String, onClick: () -> Unit) {
+fun ActionRow(icon: Int, title: String, text: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Ic(icon, null)
         Column(Modifier.weight(1f)) {
@@ -218,6 +224,7 @@ private val LICENSES = listOf(
 
         THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     """.trimIndent(),
+    "QR Code generator library" to "MIT License. Copyright (c) Project Nayuki. www.nayuki.io/page/qr-code-generator-library",
     "ZXing-C++" to "Apache License 2.0. Strichcode-Erkennung auf dem Gerät. www.apache.org/licenses/LICENSE-2.0",
     "AndroidX, Jetpack Compose, Room, CameraX" to "Apache License 2.0. Copyright The Android Open Source Project. www.apache.org/licenses/LICENSE-2.0",
     "Kotlin, kotlinx.serialization, kotlinx.coroutines" to "Apache License 2.0. Copyright JetBrains s.r.o. www.apache.org/licenses/LICENSE-2.0",

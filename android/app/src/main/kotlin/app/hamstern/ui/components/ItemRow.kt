@@ -21,6 +21,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +47,10 @@ fun ItemRow(
     shopping: Boolean = false,
     currentChainId: String? = null,
     listName: String? = null,
+    /** Hinterlegt die Zeile farbig, für Artikel von der Liste eines anderen Ladens. */
+    mark: Color? = null,
+    /** Erklärt die Farbe in Worten. */
+    hint: String? = null,
 ) {
     val item = row.item
     val chains = data.chains.filter { it.id in row.chainIds && it.id != currentChainId }
@@ -55,7 +62,7 @@ fun ItemRow(
         Modifier.clickable(onClickLabel = "Bearbeiten", onClick = onClick)
     }
     Row(
-        modifier.fillMaxWidth().then(rowModifier).heightIn(min = if (shopping) 64.dp else 56.dp)
+        modifier.fillMaxWidth().then(if (mark == null) Modifier else Modifier.marked(mark)).then(rowModifier).heightIn(min = if (shopping) 64.dp else 56.dp)
             .padding(start = 12.dp, end = 4.dp).alpha(if (item.checked) 0.55f else 1f),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
@@ -70,6 +77,7 @@ fun ItemRow(
             if (details.isNotEmpty()) {
                 Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (chains.isNotEmpty() || people.isNotEmpty() || adder != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     chains.forEach { ChainBadge(it.chain, only = item.onlyAtChain) }
@@ -95,6 +103,11 @@ fun ItemRow(
             ) { CheckMark(item.checked) }
         }
     }
+}
+
+private fun Modifier.marked(color: Color) = drawBehind {
+    drawRect(color.copy(alpha = 0.16f))
+    drawRect(color, size = Size(5.dp.toPx(), size.height))
 }
 
 @Composable

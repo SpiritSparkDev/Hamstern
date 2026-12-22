@@ -1,6 +1,8 @@
 package app.hamstern.data
 
 import androidx.room.withTransaction
+import app.hamstern.domain.KnownHere
+import app.hamstern.domain.ShoppingFilter
 import app.hamstern.domain.CategoryTree
 import app.hamstern.domain.Layout
 import app.hamstern.domain.PlacedZone
@@ -33,7 +35,17 @@ class AppData(
     val items: List<ItemWithRefs>,
     val stores: List<Store>,
     private val layoutInput: LayoutInput,
+    offers: List<KnownOffer> = emptyList(),
 ) {
+    private val offersByChain = offers.groupBy { it.chainId }
+    private val knownAt = HashMap<String, KnownHere>()
+
+    /** Was man bei dieser Kette laut früheren Listen und Einkäufen bekommt. */
+    fun shoppingFilter(chainId: String?, categoryIds: Set<String> = emptySet()): ShoppingFilter {
+        val chain = chain(chainId) ?: return ShoppingFilter(null, categoryIds)
+        return ShoppingFilter(chain, categoryIds, knownAt.getOrPut(chain.id) { KnownHere.of(offersByChain[chain.id].orEmpty(), tree) })
+    }
+
     val me: Person? = persons.firstOrNull { it.id == meId }
     val openItems: List<ItemWithRefs> = items.filter { !it.item.checked }
 
@@ -55,7 +67,7 @@ class AppData(
 
     fun layout(storeId: String): Layout = layouts.getOrPut(storeId) {
         val walks = layoutInput.walks.filter { it.storeId == storeId }
-        val custom = layoutInput.layouts.firstOrNull { it.storeId == storeId }
+        val custom = ownLayout(storeId)
         buildLayout(
             zones = layoutInput.zones.filter { it.storeId == storeId },
             walks = walks,
@@ -64,7 +76,10 @@ class AppData(
         )
     }
 
-    fun isCustomized(storeId: String) = layoutInput.layouts.any { it.storeId == storeId }
+    /** Anpassungen anderer Personen kommen beim Abgleich mit, gelten aber nur für sie. */
+    private fun ownLayout(storeId: String) = layoutInput.layouts.firstOrNull { it.storeId == storeId && (it.ownerId == null || it.ownerId == meId) }
+
+    fun isCustomized(storeId: String) = ownLayout(storeId) != null
 }
 
 class LayoutInput(
@@ -73,6 +88,7 @@ class LayoutInput(
     val events: List<WalkEvent>,
     val layouts: List<StoreLayout>,
     val layoutZones: List<LayoutZone>,
+    val offers: List<KnownOffer> = emptyList(),
 )
 
 /** Alle änderbaren Angaben zu einem Artikel. */
@@ -112,12 +128,15 @@ sealed interface AddResult {
 
 class Repository(private val db: HamsternDb, val preferences: Preferences, scope: CoroutineScope) {
     private val dao = db.dao()
+    private val transferDao = db.transferDao()
     val transfer = Transfer(db)
 
     private val base = combine(preferences.meId, dao.persons(), dao.categories(), dao.chains(), dao.products()) { me, persons, cats, chains, products ->
         Base(me, persons, CategoryTree(cats), chains, products)
     }
-    private val layoutInput = combine(dao.zones(), dao.walks(), dao.walkEvents(), dao.layouts(), dao.layoutZones(), ::LayoutInput)
+    private val layoutInput = combine(dao.zones(), dao.walks(), dao.walkEvents(), dao.layouts(), dao.layoutZones()) { zones, walks, events, layouts, layoutZones ->
+        LayoutInput(zones, walks, events, layouts, layoutZones)
+    }.combine(dao.knownOffers()) { input, offers -> LayoutInput(input.zones, input.walks, input.events, input.layouts, input.layoutZones, offers) }
 
     val data: StateFlow<AppData?> = combine(base, dao.lists(), dao.items(), dao.stores(), layoutInput) { b, lists, items, stores, layout ->
         val listIds = lists.mapTo(mutableSetOf()) { it.id }
@@ -132,6 +151,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
             items = items.filter { it.item.listId in listIds },
             stores = stores,
             layoutInput = layout,
+            offers = layout.offers,
         )
     }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -159,17 +179,39 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     private suspend fun ensureInbox() {
         val household = dao.household() ?: return
-        val now = now()
-        val inboxes = dao.inboxes()
-        if (inboxes.isNotEmpty()) {
-            // Eine eingespielte Sicherung kann einen zweiten Topf mitbringen: in den ältesten zusammenlegen.
-            inboxes.drop(1).forEach { extra ->
-                dao.itemsOn(extra.id).forEach { dao.put(it.copy(listId = inboxes.first().id, updatedAt = now)) }
-                dao.put(extra.copy(deletedAt = now, updatedAt = now))
-            }
-            return
+        if (dao.inboxes().isEmpty()) {
+            val now = now()
+            dao.put(ShoppingList(newId(), "Noch zu verteilen", household.createdBy, Visibility.HOUSEHOLD, true, household.id, null, now, now))
         }
-        dao.put(ShoppingList(newId(), "Noch zu verteilen", household.createdBy, Visibility.HOUSEHOLD, true, household.id, null, now, now))
+        joinDoubles(household)
+    }
+
+    /**
+     * Zwei Geräte bringen beim Abgleich je einen Haushalt, einen Topf und eigene Laden-Listen mit. Hier wird daraus einer.
+     * Die Auswahl hängt nur von den Daten ab, damit beide Geräte unabhängig zum selben Ergebnis kommen.
+     */
+    private suspend fun joinDoubles(household: Household) {
+        val now = now()
+        val households = transferDao.households().filter { it.deletedAt == null }
+        val members = transferDao.householdMembers()
+        households.filter { it.id != household.id }.forEach { extra ->
+            members.filter { it.householdId == extra.id && members.none { m -> m.householdId == household.id && m.personId == it.personId } }
+                .forEach { dao.put(it.copy(householdId = household.id)) }
+            dao.put(extra.copy(deletedAt = now, updatedAt = now))
+        }
+
+        val lists = transferDao.lists().filter { it.deletedAt == null && it.visibility == Visibility.HOUSEHOLD }
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))
+        val doubles = lists.filter { it.isInbox || it.defaultChainId != null }
+            .groupBy { if (it.isInbox) "" else "${it.defaultChainId} ${normalize(it.name)}" }.values
+        doubles.forEach { same ->
+            same.drop(1).forEach { extra ->
+                dao.itemsOn(extra.id).forEach { dao.put(it.copy(listId = same.first().id, updatedAt = now)) }
+                dao.put(extra.copy(householdId = household.id, deletedAt = now, updatedAt = now))
+            }
+        }
+        lists.filter { it.householdId != household.id && dao.list(it.id)?.deletedAt == null }
+            .forEach { dao.put(it.copy(householdId = household.id, updatedAt = now)) }
     }
 
     // --- Personen -------------------------------------------------------------------------------
@@ -349,6 +391,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
                 checkedBy = if (checked) preferences.meId.value else null,
                 checkedAt = if (checked) now else null,
                 checkedStoreId = if (checked) session?.storeId else null,
+                checkedChainId = if (checked) session?.chainId else null,
                 updatedAt = now,
             ),
         )
@@ -461,7 +504,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     /** Speichert Reihenfolge, Ausblendungen und Zwischenstopps als eigene Kopie des Layouts. */
     suspend fun saveLayout(storeId: String, zones: List<PlacedZone>) = db.withTransaction {
-        val layout = dao.layoutOf(storeId)?.copy(updatedAt = now())
+        val layout = dao.layoutOf(storeId, preferences.meId.value)?.copy(updatedAt = now())
             ?: StoreLayout(newId(), storeId, preferences.meId.value, updatedAt = now())
         dao.put(layout)
         dao.clearLayoutZones(layout.id)
@@ -475,7 +518,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
     }
 
     suspend fun resetLayout(storeId: String) {
-        dao.layoutOf(storeId)?.let { dao.put(it.copy(deletedAt = now(), updatedAt = now())) }
+        dao.layoutOf(storeId, preferences.meId.value)?.let { dao.put(it.copy(deletedAt = now(), updatedAt = now())) }
     }
 
     // --- Sicherung ------------------------------------------------------------------------------
@@ -491,6 +534,24 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         transfer.merge(export.tables)
         prepare()
         if (fresh) preferences.setMe(me!!)
+    }
+
+    // --- Abgleich von Gerät zu Gerät --------------------------------------------------------------
+
+    suspend fun exportShared(): String = transfer.exportShared(preferences.meId.value)
+
+    suspend fun sharedFingerprint(): String = transfer.sharedFingerprint()
+
+    /** Übernimmt die Daten eines anderen Geräts. Gibt zurück, wem es gehört. */
+    suspend fun mergeShared(text: String): Person? {
+        val export = transfer.parse(text)
+        db.withTransaction {
+            transfer.merge(export.tables)
+            ensureInbox()
+            // Hat mich jemand auf dem anderen Gerät entfernt, bin ich hier trotzdem noch da.
+            preferences.meId.value?.let { dao.person(it) }?.takeIf { it.deletedAt != null }?.let { dao.put(it.copy(deletedAt = null, updatedAt = now())) }
+        }
+        return export.tables.person.firstOrNull { it.id == export.meId }
     }
 
     private fun newId() = UUID.randomUUID().toString()

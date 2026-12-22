@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
-    version = 2,
+    version = 3,
     entities = [
         Person::class, Household::class, HouseholdMember::class,
         Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
@@ -32,7 +32,14 @@ abstract class HamsternDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): HamsternDb =
-            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE item ADD COLUMN checked_chain_id TEXT")
+                db.execSQL("UPDATE item SET checked_chain_id = (SELECT chain_id FROM store WHERE store.id = item.checked_store_id)")
+            }
+        }
 
         /** Topf für noch nicht verteilte Artikel. */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -44,9 +51,18 @@ abstract class HamsternDb : RoomDatabase() {
 
 @Dao
 interface HamsternDao {
+    /** Auch gelöschte Artikel zählen, solange sie gekauft wurden. */
+    @Query(
+        """
+        SELECT i.name, i.product_id, i.category_id, c.chain_id FROM item i JOIN item_chain c ON c.item_id = i.id WHERE i.deleted_at IS NULL OR i.checked = 1
+        UNION SELECT name, product_id, category_id, checked_chain_id AS chain_id FROM item WHERE checked_chain_id IS NOT NULL
+        """,
+    )
+    fun knownOffers(): Flow<List<KnownOffer>>
+
     // Beobachten: nur nicht gelöschte Zeilen
     @Query("SELECT * FROM person WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun persons(): Flow<List<Person>>
-    @Query("SELECT * FROM household WHERE deleted_at IS NULL LIMIT 1") suspend fun household(): Household?
+    @Query("SELECT * FROM household WHERE deleted_at IS NULL ORDER BY id LIMIT 1") suspend fun household(): Household?
     @Query("SELECT * FROM category WHERE deleted_at IS NULL ORDER BY position") fun categories(): Flow<List<Category>>
     @Transaction @Query("SELECT * FROM chain WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun chains(): Flow<List<ChainWithCategories>>
     @Query("SELECT * FROM product WHERE deleted_at IS NULL") fun products(): Flow<List<Product>>
@@ -74,7 +90,7 @@ interface HamsternDao {
     @Query("SELECT * FROM store_zone WHERE store_id = :storeId AND deleted_at IS NULL") suspend fun zonesOf(storeId: String): List<StoreZone>
     @Query("SELECT * FROM walk WHERE ended_at IS NULL AND deleted_at IS NULL") suspend fun openWalks(): List<Walk>
     @Query("SELECT * FROM walk_event WHERE walk_id = :walkId ORDER BY at") suspend fun eventsOf(walkId: String): List<WalkEvent>
-    @Query("SELECT * FROM store_layout WHERE store_id = :storeId AND deleted_at IS NULL LIMIT 1") suspend fun layoutOf(storeId: String): StoreLayout?
+    @Query("SELECT * FROM store_layout WHERE store_id = :storeId AND deleted_at IS NULL AND (owner_id IS NULL OR owner_id = :ownerId) LIMIT 1") suspend fun layoutOf(storeId: String, ownerId: String?): StoreLayout?
     @Query("SELECT p.* FROM product p JOIN barcode b ON b.product_id = p.id WHERE b.ean = :ean AND b.deleted_at IS NULL AND p.deleted_at IS NULL")
     suspend fun productForBarcode(ean: String): Product?
 

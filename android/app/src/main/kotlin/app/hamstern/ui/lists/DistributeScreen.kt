@@ -145,14 +145,14 @@ fun DistributeScreen(ui: Ui, data: AppData) {
                             Text(d.name, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected.isEmpty()) 0.4f else 1f))
                         }
                     }
-                    TextButton({ creating = true }, enabled = selected.isNotEmpty()) { Text("Neue Liste") }
+                    TextButton({ creating = true }, enabled = selected.isNotEmpty()) { Text("Eigene Liste") }
                 }
             }
         }
     }
 
     if (creating) {
-        ListDialog(ui, data, null, { creating = false }) { id ->
+        ListDialog(ui, null, { creating = false }) { id ->
             val ids = selected
             send("${count(ids.size)} verteilt", ids.size) { distribute(ids, Target.OfList(id)) }
         }

@@ -10,6 +10,7 @@ core = "1.20.0"
 room = "2.8.5"
 camera = "1.7.0"
 zxing = "3.2.2"
+qrcodegen = "1.8.0"
 serialization = "1.13.0"
 coroutines = "1.11.0"
 robolectric = "4.18.1"
@@ -34,6 +35,7 @@ room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
+qrcodegen = { module = "io.nayuki:qrcodegen", version.ref = "qrcodegen" }
 zxing-cpp = { module = "io.github.zxing-cpp:android", version.ref = "zxing" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

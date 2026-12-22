@@ -16,6 +16,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,12 +73,6 @@ fun normalizeEan(text: String): String? = when {
 
 @Composable
 fun ScanScreen(ui: Ui, data: AppData, listId: String) {
-    val context = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
-    LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
-
     var unknown by rememberSaveable { mutableStateOf<String?>(null) }
     var last by remember { mutableStateOf<String?>(null) }
 
@@ -94,21 +89,7 @@ fun ScanScreen(ui: Ui, data: AppData, listId: String) {
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HamsternTopBar("Barcode scannen", ui::back)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (granted) {
-                CameraScanner(paused = unknown != null, onFound = ::found)
-                Text(
-                    "Halte den Strichcode in die Mitte",
-                    Modifier.align(Alignment.TopCenter).padding(16.dp),
-                    color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium,
-                )
-            } else if (asked) {
-                Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyState(R.drawable.ic_barcode, "Kamera nicht freigegeben", "Zum Scannen braucht Hamstern die Kamera. Das Bild bleibt auf dem Handy.")
-                    MainButton("Einstellungen öffnen", {
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                    })
-                }
-            }
+            Scanner("Halte den Strichcode in die Mitte", EAN_FORMATS, paused = unknown != null) { text -> normalizeEan(text)?.let(::found) }
             SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter))
         }
     }
@@ -164,8 +145,35 @@ fun AssignSheet(data: AppData, ean: String, onDismiss: () -> Unit, onAssign: (Pr
     }
 }
 
+private val EAN_FORMATS = setOf(BarcodeReader.Format.EAN_13, BarcodeReader.Format.EAN_8, BarcodeReader.Format.UPC_A, BarcodeReader.Format.UPC_E)
+
+/** Kamerabild mit Code-Erkennung, fragt selbst nach der Berechtigung. */
 @Composable
-private fun CameraScanner(paused: Boolean, onFound: (String) -> Unit) {
+fun BoxScope.Scanner(hint: String, formats: Set<BarcodeReader.Format>, paused: Boolean, onFound: (String) -> Unit) {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
+    LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
+
+    if (granted) {
+        CameraScanner(formats, paused, onFound)
+        Text(
+            hint, Modifier.align(Alignment.TopCenter).padding(16.dp),
+            color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium,
+        )
+    } else if (asked) {
+        Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            EmptyState(R.drawable.ic_barcode, "Kamera nicht freigegeben", "Zum Scannen braucht Hamstern die Kamera. Das Bild bleibt auf dem Handy.")
+            MainButton("Einstellungen öffnen", {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            })
+        }
+    }
+}
+
+@Composable
+private fun CameraScanner(formats: Set<BarcodeReader.Format>, paused: Boolean, onFound: (String) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val view = remember { PreviewView(context) }
@@ -176,13 +184,11 @@ private fun CameraScanner(paused: Boolean, onFound: (String) -> Unit) {
         val executor = Executors.newSingleThreadExecutor()
         val provider = ProcessCameraProvider.awaitInstance(context)
         val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-        val reader = BarcodeReader().apply {
-            options.formats = setOf(BarcodeReader.Format.EAN_13, BarcodeReader.Format.EAN_8, BarcodeReader.Format.UPC_A, BarcodeReader.Format.UPC_E)
-        }
+        val reader = BarcodeReader().apply { options.formats = formats }
         val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
         analysis.setAnalyzer(executor) { image ->
-            val ean = image.use { if (currentPaused) null else reader.read(it).firstNotNullOfOrNull { r -> r.text?.let(::normalizeEan) } }
-            if (ean != null) view.post { currentOnFound(ean) }
+            val text = image.use { if (currentPaused) null else reader.read(it).firstNotNullOfOrNull { r -> r.text } }
+            if (text != null) view.post { currentOnFound(text) }
         }
         try {
             provider.unbindAll()

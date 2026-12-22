@@ -37,6 +37,8 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
 - **Löschen** setzt nur `deleted_at`, damit andere Geräte es mitbekommen.
 - **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`)
   gehören zu ihrer Elternzeile und werden mit ihr zusammen ersetzt. `household_member` wird nur ergänzt.
+- **Doppeltes zusammenlegen:** Bringen zwei Geräte je einen Haushalt, einen Topf oder eine gleichnamige Laden-Liste mit,
+  bleibt der Haushalt mit der kleinsten ID und die älteste Liste. So kommen alle Geräte zum selben Ergebnis.
 
 ## Abweichungen vom Projektplan
 
@@ -48,4 +50,6 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
 - **Zehnter Bereich „Vorräte und Gewürze“** für Mehl, Reis, Konserven und Saucen, dazu Tierbedarf, Elektronik und Kleidung.
 - **`shopping_list.is_inbox`** kennzeichnet den gemeinsamen Topf, in den man zuerst alles eintippt. So hat jeder Artikel
   immer eine Liste, und der Topf wird wie jede Haushaltsliste geteilt.
+- **`item.checked_chain_id`** hält fest, bei welcher Kette etwas gekauft wurde, auch ohne Filiale. Zusammen mit
+  `item_chain` ergibt sich daraus, welche Produkte es wo gibt; eine eigene Tabelle dafür ist nicht nötig.
 - `list_member` und `invite` gibt es nur auf dem Server. Kassenzettel und Preise folgen mit einer eigenen Migration.

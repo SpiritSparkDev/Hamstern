@@ -27,14 +27,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.domain.Fit
-import app.hamstern.domain.ShoppingFilter
 import app.hamstern.domain.fit
+import app.hamstern.domain.fromOtherShop
+import app.hamstern.domain.isShown
 import app.hamstern.domain.sectionsByCategory
 import app.hamstern.domain.sectionsByLayout
 import app.hamstern.ui.Routes
@@ -60,9 +62,11 @@ fun ShopScreen(ui: Ui, data: AppData) {
 
     val chain = data.chain(session.chainId)
     val store = data.store(session.storeId)
-    val filter = ShoppingFilter(chain, session.categoryIds)
+    val filter = data.shoppingFilter(session.chainId, session.categoryIds)
     val byFit = data.openItems.groupBy { fit(it, filter, data.tree) }
-    val open = byFit[Fit.NOTED_HERE].orEmpty() + byFit[Fit.AVAILABLE].orEmpty()
+    val shown = byFit.filterKeys { it.isShown || (session.showUnknown && it == Fit.UNKNOWN_HERE) }
+    val open = shown.values.flatten()
+    val fitOf = shown.flatMap { (fit, rows) -> rows.map { it.item.id to fit } }.toMap()
     val inCart = data.items.filter { it.item.checked && (it.item.checkedAt ?: session.startedAt) >= session.startedAt && it.item.checkedAt != null }
         .sortedByDescending { it.item.checkedAt }
 
@@ -70,8 +74,8 @@ fun ShopScreen(ui: Ui, data: AppData) {
     // Erst sortieren, wenn der Laufweg bekannt ist. Sonst würde die Liste schon beim Aufnehmen umspringen.
     val routeKnown = layout != null && (layout.walkCount > 0 || data.isCustomized(store.id))
     val sections = if (layout != null && routeKnown) sectionsByLayout(open, layout, data.tree) else sectionsByCategory(open, data.tree)
-    // Listennamen nur zeigen, wenn Artikel aus mehreren Listen zusammenkommen.
-    val listNames = data.lists.associate { it.id to it.name }.takeIf { open.map { i -> i.item.listId }.distinct().size > 1 }
+    // Bei eigenen Listen den Namen dazuschreiben. Den Laden zeigt schon das farbige Etikett.
+    val listNames = data.lists.filter { it.defaultChainId == null }.associate { it.id to it.name } + listOfNotNull(data.inbox?.let { it.id to "noch nicht verteilt" })
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HamsternTopBar(
@@ -89,6 +93,14 @@ fun ShopScreen(ui: Ui, data: AppData) {
         if (total > 0) {
             LinearProgressIndicator({ inCart.size / total.toFloat() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.tertiary, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, gapSize = 0.dp, drawStopIndicator = {})
             Text("${inCart.size} von $total im Wagen", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        val others = fitOf.values.count { it.fromOtherShop }
+        if (others > 0) {
+            Text(
+                if (others == 1) "1 Artikel ist farbig markiert: Er steht auf der Liste eines anderen Ladens." else "$others Artikel sind farbig markiert: Sie stehen auf Listen anderer Läden.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium,
+            )
         }
 
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -120,10 +132,30 @@ fun ShopScreen(ui: Ui, data: AppData) {
                         }
                     }
                     items(section.items, key = { it.item.id }) { row ->
+                        val fit = fitOf[row.item.id]
                         ItemRow(
                             row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(),
-                            shopping = true, currentChainId = chain?.id, listName = listNames?.get(row.item.listId),
+                            shopping = true, currentChainId = chain?.id, listName = listNames[row.item.listId],
+                            mark = if (fit?.fromOtherShop == true) data.chains.firstOrNull { it.id in row.chainIds }?.let { Color(it.chain.color) } else null,
+                            hint = when (fit) {
+                                Fit.ALSO_HERE -> "gab es hier auch schon"
+                                Fit.SIMILAR_HERE -> "Ähnliches gab es hier schon"
+                                Fit.UNKNOWN_HERE -> "hier noch nie gekauft"
+                                else -> null
+                            },
                         )
+                    }
+                }
+            }
+            val unknown = byFit[Fit.UNKNOWN_HERE].orEmpty().size
+            if (unknown > 0) {
+                item("unknown") {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Text(
+                            if (unknown == 1) "1 Artikel von einer anderen Ladenliste wurde hier noch nie gekauft." else "$unknown Artikel von anderen Ladenlisten wurden hier noch nie gekauft.",
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton({ ui.repo.updateSession { it.copy(showUnknown = !it.showUnknown) } }) { Text(if (session.showUnknown) "Ausblenden" else "Trotzdem zeigen") }
                     }
                 }
             }

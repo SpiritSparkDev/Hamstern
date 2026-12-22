@@ -113,7 +113,7 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
         QuickAdd(ui, data, listId, "Was fehlt?")
     }
 
-    if (editing) ListDialog(ui, data, list, { editing = false })
+    if (editing) ListDialog(ui, list, { editing = false })
 }
 
 fun Ui.check(id: String, name: String, checked: Boolean) {

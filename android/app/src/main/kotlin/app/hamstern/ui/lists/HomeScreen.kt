@@ -1,14 +1,12 @@
 package app.hamstern.ui.lists
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,8 +14,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -33,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.ShoppingList
@@ -46,12 +42,11 @@ import app.hamstern.ui.components.ItemRow
 import app.hamstern.ui.components.NameDialog
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.SectionTitle
-import app.hamstern.ui.components.ToggleChip
 
 @Composable
 fun HomeScreen(ui: Ui, data: AppData) {
     var creating by rememberSaveable { mutableStateOf(false) }
-    val session by ui.repo.preferences.session.collectAsStateWithLifecycle()
+    val (shops, own) = data.lists.partition { data.chain(it.defaultChainId) != null }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         LazyColumn(
@@ -61,20 +56,10 @@ fun HomeScreen(ui: Ui, data: AppData) {
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hamstern", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+                    Image(painterResource(R.drawable.hamster), null, Modifier.size(52.dp))
+                    Text("Hamstern", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.headlineLarge)
+                    IconButton({ ui.nav.navigate(Routes.SETTINGS) }) { Ic(R.drawable.ic_settings, "Einstellungen") }
                 }
-            }
-            item {
-                val place = session?.let { s -> data.chain(s.chainId)?.name }
-                ShoppingCard(
-                    title = if (session == null) "Einkaufen gehen" else "Weiter einkaufen",
-                    text = when {
-                        session != null -> if (place != null) "Dein Einkauf bei $place läuft noch" else "Dein Einkauf läuft noch"
-                        data.openItems.isEmpty() -> "Gerade ist nichts offen"
-                        data.openItems.size == 1 -> "1 Artikel ist offen"
-                        else -> "${data.openItems.size} Artikel sind offen"
-                    },
-                ) { ui.nav.navigate(if (session == null) Routes.SHOP_START else Routes.SHOP) }
             }
             item {
                 SectionTitle("Noch zu verteilen", Modifier.padding(top = 10.dp)) {
@@ -82,7 +67,7 @@ fun HomeScreen(ui: Ui, data: AppData) {
                 }
                 if (data.undistributed.isEmpty()) {
                     Text(
-                        if (data.openItems.isEmpty()) "Tippe unten alles ein, was du brauchst. Danach verteilst du es auf Läden und Listen." else "Alles verteilt. Was fehlt noch?",
+                        if (data.openItems.isEmpty()) "Tippe unten alles ein, was du brauchst. Danach verteilst du es auf die Läden." else "Alles verteilt. Was fehlt noch?",
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
@@ -95,45 +80,27 @@ fun HomeScreen(ui: Ui, data: AppData) {
                     }
                 }
             }
+            if (shops.isNotEmpty()) {
+                item { SectionTitle("Deine Läden", Modifier.padding(top = 10.dp)) }
+                items(shops, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
+            }
+            if (own.isNotEmpty()) {
+                item { SectionTitle("Eigene Listen", Modifier.padding(top = 10.dp)) }
+                items(own, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
+            }
             item {
-                SectionTitle("Deine Listen", Modifier.padding(top = 10.dp)) {
-                    TextButton({ creating = true }) {
-                        Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
-                        Text("Neue Liste", Modifier.padding(start = 6.dp))
-                    }
+                // Bewusst unauffällig: Für den Alltag reichen die Läden.
+                TextButton({ creating = true }) {
+                    Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
+                    Text("Eigene Liste, etwa für eine Party", Modifier.padding(start = 6.dp))
                 }
             }
-            if (data.lists.isEmpty()) {
-                item {
-                    Text(
-                        "Eine Liste pro Laden entsteht beim Verteilen von selbst. Für eine Party oder Ähnliches legst du eine eigene an.",
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            items(data.lists, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
         }
         data.inbox?.let { QuickAdd(ui, data, it.id, "Was brauchst du?", withScan = true) }
     }
 
     if (creating) {
-        ListDialog(ui, data, null, { creating = false }) { id -> ui.nav.navigate(Routes.list(id)) }
-    }
-}
-
-@Composable
-private fun ShoppingCard(title: String, text: String, onClick: () -> Unit) {
-    Card(
-        onClick, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer),
-    ) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 22.dp), Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineSmall)
-                Text(text, style = MaterialTheme.typography.bodyLarge)
-            }
-            androidx.compose.foundation.Image(painterResource(R.drawable.hamster), null, Modifier.size(104.dp))
-        }
+        ListDialog(ui, null, { creating = false }) { id -> ui.nav.navigate(Routes.list(id)) }
     }
 }
 
@@ -164,13 +131,12 @@ private fun ListCard(list: ShoppingList, data: AppData, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ListDialog(ui: Ui, data: AppData, list: ShoppingList?, onDismiss: () -> Unit, onSaved: (String) -> Unit = {}) {
-    var chainId by rememberSaveable { mutableStateOf(list?.defaultChainId) }
+fun ListDialog(ui: Ui, list: ShoppingList?, onDismiss: () -> Unit, onSaved: (String) -> Unit = {}) {
+    val chainId = list?.defaultChainId
     var private by rememberSaveable { mutableStateOf(list?.visibility == Visibility.PRIVATE) }
     NameDialog(
-        title = if (list == null) "Neue Liste" else "Liste bearbeiten",
+        title = if (list == null) "Eigene Liste" else "Liste bearbeiten",
         label = "Name",
         initial = list?.name.orEmpty(),
         confirm = if (list == null) "Anlegen" else "Speichern",
@@ -180,12 +146,6 @@ fun ListDialog(ui: Ui, data: AppData, list: ShoppingList?, onDismiss: () -> Unit
             ui.run { val id = saveList(list?.id, name, chainId, private); onSaved(id) }
         },
     ) {
-        Text("Für einen bestimmten Laden?", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            data.chains.forEach { chain ->
-                ToggleChip(chain.name, chainId == chain.id, { chainId = if (chainId == chain.id) null else chain.id })
-            }
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Private Liste", style = MaterialTheme.typography.labelLarge)

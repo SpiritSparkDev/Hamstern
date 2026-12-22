@@ -69,14 +69,25 @@ class ShoppingFlowTest {
         waitFor("Tippe unten alles ein")
         shot("02-leer")
 
-        tap("Mehr")
+        tapIcon("Einstellungen")
         tap("Person")
         waitFor("Neue Person")
         type("Name", "Mia")
         tap("Hinzufügen")
         waitFor("Mia")
-        shot("03-mehr")
-        tap("Listen")
+        shot("03-einstellungen")
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("Andere Handys"))
+        tap("Andere Handys")
+        waitFor("Im selben WLAN")
+        shot("03-andere-handys")
+        (rule.activity.application as HamsternApp).lanSync.addresses = { listOf("192.168.178.20") }
+        tap("QR-Code zeigen")
+        rule.waitUntilAtLeastOneExists(hasContentDescription("QR-Code zum Koppeln"), 10_000)
+        shot("03-qr-code")
+        tapIcon("Zurück")
+        waitFor("Im selben WLAN")
+        tapIcon("Zurück")
+        tapIcon("Zurück")
 
         // Erst alles eintippen
         listOf("2x Hafermilch" to "Hafermilch", "Äpfel" to "Äpfel", "500g Mehl" to "Mehl", "Brot" to "Brot").forEach { (t, e) -> add(t, e, HOME) }
@@ -99,7 +110,7 @@ class ShoppingFlowTest {
         shot("05-verteilt-hinweis")
         tap("Alle")
         waitFor("6 Artikel: wohin damit?")
-        tap("Neue Liste")
+        tap("Eigene Liste")
         waitFor("Private Liste")
         type("Name", "Wocheneinkauf")
         tap("Anlegen")
@@ -128,11 +139,11 @@ class ShoppingFlowTest {
         shot("09-liste-mit-kette")
         tapIcon("Zurück")
 
-        waitFor("7 Artikel sind offen")
+        waitFor("Deine Läden")
         shot("10-start")
 
         // Erster Einkauf mit Aufnahme
-        tap("Einkaufen gehen")
+        tap("Einkaufen")
         tap("Lidl")
         tap("Neue Filiale")
         waitFor("Neue Filiale von Lidl")
@@ -156,7 +167,7 @@ class ShoppingFlowTest {
         tapItem("Äpfel")
         shot("15-im-wagen")
         tap("Fertig")
-        waitFor("4 Artikel sind offen")
+        waitFor("Deine Läden")
 
         // Brot und Äpfel kennt die App schon, also mit einem Tipp verteilt
         add("Brot", "Brot", HOME)
@@ -171,7 +182,7 @@ class ShoppingFlowTest {
         tap("Wocheneinkauf")
         add("Eis", "Eis")
         tapIcon("Zurück")
-        tap("Einkaufen gehen")
+        tap("Einkaufen")
         tap("Lidl")
         waitFor("Los, 5 Artikel")
         tap("Los, 5 Artikel")
@@ -181,6 +192,23 @@ class ShoppingFlowTest {
             rule.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y
         }
         check(order == order.sorted()) { "Bereiche stehen nicht im gelernten Laufweg: $order" }
+
+        // Der Joghurt ist nur bei Rewe zu haben. Ohne diese Einschränkung wäre er hier farbig markiert.
+        tapIcon("Zurück")
+        tap("Rewe")
+        tap("Rewe Bio Joghurt")
+        rule.onNodeWithText("Nur dort kaufen").performScrollTo().performClick()
+        tap("Speichern")
+        waitFor("Rewe Bio Joghurt")
+        add("Bananen", "Bananen")
+        tapIcon("Zurück")
+        tap("Weiter einkaufen")
+        waitFor("1 Artikel ist farbig markiert")
+        waitFor("Ähnliches gab es hier schon")
+        waitFor("hier noch nie gekauft")
+        tap("Trotzdem zeigen")
+        waitFor("2 Artikel sind farbig markiert")
+        shot("16-farbig")
 
         tapIcon("Nach Kategorie filtern")
         waitFor("Was suchst du?")

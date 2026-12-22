@@ -1,13 +1,20 @@
 package app.hamstern.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +31,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -31,7 +42,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.hamstern.HamsternApp
 import app.hamstern.R
+import app.hamstern.sync.LanSync
+import app.hamstern.ui.sync.IncomingFile
+import app.hamstern.ui.sync.SyncScanScreen
+import app.hamstern.ui.sync.SyncScreen
 import app.hamstern.data.AppData
 import app.hamstern.data.Repository
 import app.hamstern.ui.components.Ic
@@ -53,7 +69,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Was jeder Bildschirm braucht. Schreibvorgänge laufen im App-Scope und überleben das Verlassen des Bildschirms. */
-class Ui(val repo: Repository, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState) {
+class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState) {
     fun run(block: suspend Repository.() -> Unit): Job = scope.launch { repo.block() }
 
     fun message(text: String, action: String? = null, onAction: suspend Repository.() -> Unit = {}) {
@@ -73,6 +89,8 @@ object Routes {
     const val STORES = "stores"
     const val SETTINGS = "settings"
     const val LICENSES = "licenses"
+    const val SYNC = "sync"
+    const val SYNC_SCAN = "sync-scan"
     const val DISTRIBUTE = "distribute"
     const val SHOP_START = "shop-start"
     const val SHOP = "shop"
@@ -87,23 +105,27 @@ private data class Tab(val route: String, val label: String, val icon: Int)
 
 private val TABS = listOf(
     Tab(Routes.HOME, "Listen", R.drawable.ic_list_check),
+    Tab(Routes.SHOP_START, "Einkaufen", R.drawable.ic_basket),
     Tab(Routes.STORES, "Läden", R.drawable.ic_building_store),
-    Tab(Routes.SETTINGS, "Mehr", R.drawable.ic_settings),
 )
 
 @Composable
-fun HamsternRoot(repo: Repository, scope: CoroutineScope) {
+fun HamsternRoot(app: HamsternApp) {
+    val repo = app.repository
     val data by repo.data.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
-    val ui = remember(repo, nav) { Ui(repo, scope, nav, snackbar) }
+    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar) }
     val current = data
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
             current == null -> Box(Modifier)
             current.meId == null -> WelcomeScreen(ui)
-            else -> Main(ui, current)
+            else -> {
+                Main(ui, current)
+                IncomingFile(ui, app.incoming)
+            }
         }
     }
 }
@@ -112,21 +134,27 @@ fun HamsternRoot(repo: Repository, scope: CoroutineScope) {
 private fun Main(ui: Ui, data: AppData) {
     val nav = ui.nav
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    val session by ui.repo.preferences.session.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
                 if (TABS.any { it.route == route }) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                         TABS.forEach { tab ->
+                            fun open() = nav.navigate(tab.route) {
+                                popUpTo(Routes.HOME) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                            if (tab.route == Routes.SHOP_START) {
+                                ShopTab(route == tab.route, session != null) {
+                                    if (session == null) open() else nav.navigate(Routes.SHOP) { popUpTo(Routes.HOME) }
+                                }
+                                return@forEach
+                            }
                             NavigationBarItem(
                                 selected = route == tab.route,
-                                onClick = {
-                                    nav.navigate(tab.route) {
-                                        popUpTo(Routes.HOME) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = ::open,
                                 icon = { Ic(tab.icon, null) },
                                 label = { Text(tab.label) },
                             )
@@ -143,6 +171,8 @@ private fun Main(ui: Ui, data: AppData) {
                 composable(Routes.STORES) { StoresScreen(ui, data) }
                 composable(Routes.SETTINGS) { SettingsScreen(ui, data) }
                 composable(Routes.LICENSES) { LicensesScreen(ui) }
+                composable(Routes.SYNC) { SyncScreen(ui) }
+                composable(Routes.SYNC_SCAN) { SyncScanScreen(ui) }
                 composable(Routes.DISTRIBUTE) { DistributeScreen(ui, data) }
                 composable(Routes.SHOP_START) { ShopStartScreen(ui, data) }
                 composable(Routes.SHOP) { ShopScreen(ui, data) }
@@ -157,5 +187,22 @@ private fun Main(ui: Ui, data: AppData) {
         val tabs = if (TABS.any { it.route == route }) 80.dp else 0.dp
         val below = WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = tabs)))
         if (route != "scan/{id}") SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(below).padding(bottom = 80.dp))
+    }
+}
+
+/** Der wichtigste Knopf der App, deshalb größer als die anderen Tabs. */
+@Composable
+private fun RowScope.ShopTab(selected: Boolean, running: Boolean, onClick: () -> Unit) {
+    Box(Modifier.weight(1.5f).height(80.dp), Alignment.Center) {
+        Surface(
+            onClick, Modifier.fillMaxWidth().height(64.dp).semantics { role = Role.Tab; this.selected = selected },
+            shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer,
+            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        ) {
+            Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                Ic(R.drawable.ic_basket, null, Modifier.size(28.dp))
+                Text(if (running) "Weiter einkaufen" else "Einkaufen", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        }
     }
 }

@@ -5,6 +5,7 @@ import app.hamstern.data.ChainWithCategories
 import app.hamstern.data.Item
 import app.hamstern.data.ItemChain
 import app.hamstern.data.ItemWithRefs
+import app.hamstern.data.KnownOffer
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
@@ -19,9 +20,24 @@ class ShoppingTest {
         listOfNotNull(chain?.let { ItemChain(name, Catalog.chainId(it)) }), emptyList(),
     )
 
-    @Test fun `im Lidl erscheinen auch Lebensmittel, die für Rewe notiert sind`() {
-        assertEquals(Fit.AVAILABLE, fit(item("Milch", "Milch und Sahne", "Rewe"), ShoppingFilter(lidl), tree))
+    private fun known(vararg offers: Pair<String, String>) =
+        KnownHere.of(offers.map { (name, category) -> KnownOffer(name, null, Catalog.categoryId(category), lidl.id) }, tree)
+
+    @Test fun `was für Rewe notiert ist, erscheint im Lidl nur, wenn es das dort schon gab`() {
+        val milk = item("Milch", "Milch und Sahne", "Rewe")
+        assertEquals(Fit.UNKNOWN_HERE, fit(milk, ShoppingFilter(lidl), tree))
+        assertEquals(Fit.ALSO_HERE, fit(milk, ShoppingFilter(lidl, known = known("milch" to "Milch und Sahne")), tree))
+        assertEquals(Fit.SIMILAR_HERE, fit(milk, ShoppingFilter(lidl, known = known("Schlagsahne" to "Milch und Sahne")), tree))
+        assertEquals(Fit.UNKNOWN_HERE, fit(milk, ShoppingFilter(lidl, known = known("Gouda" to "Käse")), tree))
         assertEquals(Fit.NOTED_HERE, fit(item("Milch", "Milch und Sahne", "Lidl"), ShoppingFilter(lidl), tree))
+        assertEquals(Fit.AVAILABLE, fit(item("Milch", "Milch und Sahne"), ShoppingFilter(lidl), tree))
+    }
+
+    @Test fun `früher Gekauftes zählt mehr als das Sortiment, aber nicht mehr als nur bei Rewe`() {
+        val filter = ShoppingFilter(lidl, known = known("Ladekabel" to "Kabel und Zubehör"))
+        assertEquals(Fit.AVAILABLE, fit(item("Ladekabel", "Kabel und Zubehör"), filter, tree))
+        assertEquals(Fit.ALSO_HERE, fit(item("Ladekabel", "Kabel und Zubehör", "Rewe"), filter, tree))
+        assertEquals(Fit.ONLY_ELSEWHERE, fit(item("Ladekabel", "Kabel und Zubehör", "Rewe", only = true), filter, tree))
     }
 
     @Test fun `nur bei Rewe bleibt im Lidl ausgeblendet`() {

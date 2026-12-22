@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +37,8 @@ import app.hamstern.data.AppData
 import app.hamstern.domain.Fit
 import app.hamstern.domain.ShoppingFilter
 import app.hamstern.domain.fit
+import app.hamstern.domain.fromOtherShop
+import app.hamstern.domain.isShown
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.HamsternTopBar
@@ -47,8 +48,7 @@ import app.hamstern.ui.components.categoryIcon
 import app.hamstern.ui.lists.StringSetSaver
 import app.hamstern.ui.stores.StoreDialog
 
-fun AppData.visibleCount(filter: ShoppingFilter): Int =
-    openItems.count { fit(it, filter, tree).let { f -> f == Fit.NOTED_HERE || f == Fit.AVAILABLE } }
+private fun AppData.fits(filter: ShoppingFilter): List<Fit> = openItems.map { fit(it, filter, tree) }.filter { it.isShown }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,7 +61,7 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
 
     val chain = data.chain(chainId)
     val stores = data.stores.filter { it.chainId == chainId }
-    val count = data.visibleCount(ShoppingFilter(chain, categoryIds))
+    val count = data.fits(data.shoppingFilter(chainId, categoryIds)).size
 
     fun choose(id: String?) {
         chosen = true
@@ -72,8 +72,8 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
         }
     }
 
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        HamsternTopBar("Wo kaufst du ein?", ui::back)
+    Column(Modifier.fillMaxSize()) {
+        HamsternTopBar("Wo kaufst du ein?")
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             Arrangement.spacedBy(24.dp),
@@ -85,7 +85,7 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
                         pair.forEach { (id, name) ->
                             val c = data.chain(id)
                             ChainTile(
-                                name, c?.let { Color(it.chain.color) }, data.visibleCount(ShoppingFilter(c)),
+                                name, c?.let { Color(it.chain.color) }, data.fits(data.shoppingFilter(id)),
                                 chosen && chainId == id, Modifier.weight(1f),
                             ) { choose(id) }
                         }
@@ -132,7 +132,7 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
 }
 
 @Composable
-private fun ChainTile(name: String, color: Color?, count: Int, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ChainTile(name: String, color: Color?, fits: List<Fit>, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick, modifier.heightIn(min = 76.dp).semantics { role = Role.RadioButton; this.selected = selected },
@@ -144,7 +144,9 @@ private fun ChainTile(name: String, color: Color?, count: Int, selected: Boolean
             Box(Modifier.size(14.dp).background(color ?: scheme.outline, CircleShape))
             Column {
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                Text("$count Artikel", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                val others = fits.count { it.fromOtherShop }
+                Text("${fits.size} Artikel", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                if (others > 0) Text("davon $others von anderen", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
         }
     }

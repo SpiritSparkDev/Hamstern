@@ -152,6 +152,8 @@ data class Item(
     @SerialName("checked_at") @ColumnInfo("checked_at") val checkedAt: Timestamp? = null,
     /** Filiale, in der abgehakt wurde, soweit bekannt (Grundlage für spätere Preise). */
     @SerialName("checked_store_id") @ColumnInfo("checked_store_id") val checkedStoreId: String? = null,
+    /** Kette, bei der abgehakt wurde. Auch ohne Filiale bekannt, daraus lernt die App, was es wo gibt. */
+    @SerialName("checked_chain_id") @ColumnInfo("checked_chain_id") val checkedChainId: String? = null,
     @SerialName("created_at") @ColumnInfo("created_at") val createdAt: Timestamp,
     @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
     @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
@@ -262,3 +264,11 @@ data class ChainWithCategories(
     val name get() = chain.name
     val categoryIds: Set<String> get() = categories.mapTo(mutableSetOf()) { it.categoryId }
 }
+
+/** Dieser Artikel stand schon einmal für diese Kette auf der Liste oder wurde dort gekauft. */
+data class KnownOffer(
+    val name: String,
+    @ColumnInfo("product_id") val productId: String?,
+    @ColumnInfo("category_id") val categoryId: String?,
+    @ColumnInfo("chain_id") val chainId: String,
+)

@@ -18,7 +18,20 @@ data class ShoppingSession(
     val walkId: String? = null,
     val currentZoneId: String? = null,
     val visitedStopovers: Set<String> = emptySet(),
+    /** Auch zeigen, was für andere Läden notiert ist und hier noch nie gekauft wurde. */
+    val showUnknown: Boolean = false,
 )
+
+/** Gekoppelte Geräte. Jeder Schlüssel gilt für alle, die denselben QR-Code gescannt haben. */
+@Serializable
+data class Links(
+    /** 32 Bytes, Base64. */
+    val keys: Set<String> = emptySet(),
+    val peers: List<Peer> = emptyList(),
+)
+
+@Serializable
+data class Peer(val personId: String, val name: String, val lastSync: Timestamp)
 
 /** Gerätebezogene Werte, die nicht zum Server gehören. */
 class Preferences(context: Context) {
@@ -43,7 +56,20 @@ class Preferences(context: Context) {
         _session.value = session
     }
 
+    private val _links = MutableStateFlow(
+        prefs.getString(LINKS, null)?.let { runCatching { json.decodeFromString<Links>(it) }.getOrNull() } ?: Links(),
+    )
+    val links: StateFlow<Links> = _links
+
+    @Synchronized
+    fun updateLinks(change: (Links) -> Links) {
+        val links = change(_links.value)
+        prefs.edit { putString(LINKS, json.encodeToString(links)) }
+        _links.value = links
+    }
+
     private companion object {
+        const val LINKS = "links"
         const val ME = "me_id"
         const val SESSION = "session"
     }

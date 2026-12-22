@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.hamstern.domain.Fit
+import app.hamstern.domain.fit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -213,6 +215,61 @@ class RepositoryTest {
         assertFalse(list.isInbox)
     }
 
+    @Test fun `die App merkt sich, was es bei welcher Kette gab`() = runBlocking {
+        newList()
+        val inbox = repo.state { it.inbox != null }.inbox!!.id
+        val lidl = Catalog.chainId("Lidl")
+        val butter = (repo.quickAdd(inbox, "Butter") as AddResult.Added).itemId
+        repo.distribute(listOf(butter), Target.OfChain(Catalog.chainId("Rewe")))
+        fun AppData.butterAtLidl() = fit(openItems.single { it.item.id == butter }, shoppingFilter(lidl), tree)
+        assertEquals(Fit.UNKNOWN_HERE, repo.state { d -> d.items.singleOrNull()?.chainIds?.size == 1 }.butterAtLidl())
+
+        // Ohne Filiale im Lidl gekauft, später gelöscht: Das Wissen bleibt.
+        val old = (repo.quickAdd(inbox, "Butter", evenIfElsewhere = true) as AddResult.Added).itemId
+        repo.startShopping(lidl, null, emptySet())
+        repo.setChecked(old, true)
+        repo.finishShopping()
+        repo.setItemDeleted(old, true)
+        assertEquals(Fit.ALSO_HERE, repo.state { d -> d.items.size == 1 && d.butterAtLidl() != Fit.UNKNOWN_HERE }.butterAtLidl())
+    }
+
+    @Test fun `zwei Geräte kommen zum selben Stand, Privates bleibt privat`() = runBlocking {
+        newList()
+        val rewe = Target.OfChain(Catalog.chainId("Rewe"))
+        val milk = (repo.quickAdd(repo.state { it.inbox != null }.inbox!!.id, "Milch") as AddResult.Added).itemId
+        repo.distribute(listOf(milk), rewe)
+        val secret = repo.saveList(null, "Geschenke", null, private = true)
+        val ring = (repo.quickAdd(secret, "Verlobungsring") as AddResult.Added).itemId
+        repo.updateItem(ring, ItemDraft("Verlobungsring", categoryId = Catalog.categoryId("Kabel und Zubehör")))
+
+        val other = device()
+        other.prepare()
+        other.createMe("Mia")
+        val bread = (other.quickAdd(other.state { it.inbox != null && it.products.exact("Brot") != null }.inbox!!.id, "Brot") as AddResult.Added).itemId
+        other.distribute(listOf(bread), rewe)
+
+        assertFalse(repo.exportShared().contains("verlobung", ignoreCase = true) || repo.exportShared().contains("Geschenke"))
+        repeat(3) {
+            val (a, b) = repo.exportShared() to other.exportShared()
+            assertEquals("Mia", repo.mergeShared(b)?.name)
+            assertEquals("André", other.mergeShared(a)?.name)
+        }
+        assertEquals(repo.transfer.parse(repo.exportShared()).tables.sets(), repo.transfer.parse(other.exportShared()).tables.sets())
+        val fingerprint = repo.sharedFingerprint()
+        repo.mergeShared(other.exportShared())
+        assertEquals("ein weiterer Abgleich ändert nichts mehr", fingerprint, repo.sharedFingerprint())
+
+        val data = other.state { it.items.size == 2 && it.persons.size == 2 }
+        assertEquals("aus zwei Rewe-Listen wird eine", listOf("Wocheneinkauf", "Rewe"), data.lists.map { it.name })
+        assertEquals("Mia", data.me?.name)
+        assertEquals(2, repo.state { it.lists.size == 3 && it.persons.size == 2 }.openItems.count { it.item.listId != secret })
+
+        // Wer drüben entfernt wird, behält auf dem eigenen Gerät sein Profil.
+        repo.deletePerson(data.meId!!)
+        other.mergeShared(repo.exportShared())
+        assertEquals("Mia", other.state { it.me != null }.me?.name)
+    }
+
     @Test fun `fremde Dateien werden abgelehnt`() = runBlocking {
         listOf("kein json", "{}", """{"format":"etwas","exported_at":"2026-01-01T00:00:00Z","me_id":null,"tables":{}}""").forEach {
             assertThrows(ImportException::class.java) { runBlocking { repo.import(it) } }
@@ -246,11 +303,10 @@ class RepositoryTest {
         repo.addStopover(store, "Flaschenautomat", null, zones.reversed())
     }
 
-    private fun Tables.copyForCompare() = listOf(
+    private fun Tables.copyForCompare() = sets().onEach { assertTrue("jede Tabelle ist gefüllt", it.isNotEmpty()) }
+
+    private fun Tables.sets() = listOf(
         person, household, householdMember, category, chain, chainCategory, product, barcode, store, storeZone,
         shoppingList, item, itemChain, itemRequester, walk, walkEvent, storeLayout, layoutZone,
-    ).map { rows ->
-        assertTrue("jede Tabelle ist gefüllt", rows.isNotEmpty())
-        rows.toSet()
-    }
+    ).map { it.toSet() }
 }
