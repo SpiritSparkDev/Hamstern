@@ -5,6 +5,7 @@ Mindestens Android 8.0.
 
 ## Was schon geht
 
+- Erst alles in einen gemeinsamen Topf eintippen, danach auf Läden und Listen verteilen
 - Listen, auf Wunsch fest für eine Kette, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
 - Rund 380 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“
