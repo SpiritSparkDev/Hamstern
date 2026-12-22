@@ -1,0 +1,49 @@
+# Datenbankschema
+
+Die App speichert lokal in SQLite, der Server später in PostgreSQL, beide mit denselben Tabellen und Spalten.
+
+| Datei | Zweck |
+|---|---|
+| `V2__listen_und_laeden.sql` | PostgreSQL-Schema, als nächste Flyway-Migration für den Server gedacht (V1 legt `app_user` und `refresh_token` an) |
+| `import.sql` | Spielt einen JSON-Export der App in eine leere Datenbank ein |
+| `check.sh` | Prüft Schema und Export gegen ein echtes PostgreSQL, läuft auch in der CI |
+
+Die App-Seite steht in `android/app/src/main/kotlin/app/hamstern/data/Entities.kt`. Wer eine Seite ändert, ändert
+beide; `check.sh` schlägt sonst fehl.
+
+## Übertragung als JSON
+
+„Sicherung speichern“ in der App schreibt alles, was der Server braucht:
+
+```json
+{
+  "format": "hamstern-export",
+  "version": 1,
+  "exported_at": "2026-12-22T11:00:00Z",
+  "me_id": "UUID der Person, der das Gerät gehört",
+  "tables": { "person": [ ... ], "shopping_list": [ ... ], "item": [ ... ] }
+}
+```
+
+Jeder Schlüssel unter `tables` ist ein Tabellenname, jedes Feld ein Spaltenname. Zeitpunkte sind ISO 8601 in UTC.
+PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
+
+## Regeln für den Abgleich
+
+- **IDs** sind UUIDs und entstehen auf dem Gerät. Startkategorien, Startketten und Katalogprodukte haben auf jedem
+  Gerät dieselbe ID, weil sie aus dem Namen berechnet wird.
+- **Konflikte:** Pro Zeile gewinnt das jüngste `updated_at`. Startdaten tragen ein festes altes Datum, jede echte
+  Änderung schlägt sie also.
+- **Löschen** setzt nur `deleted_at`, damit andere Geräte es mitbekommen.
+- **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`)
+  gehören zu ihrer Elternzeile und werden mit ihr zusammen ersetzt. `household_member` wird nur ergänzt.
+
+## Abweichungen vom Projektplan
+
+- **`person` statt `user`** bei allen Verweisen. Ohne Server gibt es noch keine Konten, und auch später kauft man für
+  Leute ohne Konto ein. `person.user_id` verknüpft beim ersten Anmelden mit `app_user`.
+- **Keine Tabellen für gelernte Werte** (`zone_category`, `avg_position`, `seen_count`). Sie ergeben sich vollständig aus
+  `walk` und `walk_event`. Die Reihenfolge entsteht aus paarweisen Vergleichen statt aus der mittleren Position, damit
+  ein kurzer Einkauf im hinteren Teil des Ladens sie nicht verschiebt.
+- **Zehnter Bereich „Vorräte und Gewürze“** für Mehl, Reis, Konserven und Saucen, dazu Tierbedarf, Elektronik und Kleidung.
+- `list_member` und `invite` gibt es nur auf dem Server. Kassenzettel und Preise folgen mit einer eigenen Migration.

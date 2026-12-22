@@ -1,0 +1,174 @@
+package app.hamstern.ui.shop
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.hamstern.R
+import app.hamstern.data.AppData
+import app.hamstern.domain.Fit
+import app.hamstern.domain.ShoppingFilter
+import app.hamstern.domain.fit
+import app.hamstern.ui.Routes
+import app.hamstern.ui.Ui
+import app.hamstern.ui.components.HamsternTopBar
+import app.hamstern.ui.components.MainButton
+import app.hamstern.ui.components.ToggleChip
+import app.hamstern.ui.components.categoryIcon
+import app.hamstern.ui.lists.StringSetSaver
+import app.hamstern.ui.stores.StoreDialog
+
+fun AppData.visibleCount(filter: ShoppingFilter): Int =
+    openItems.count { fit(it, filter, tree).let { f -> f == Fit.NOTED_HERE || f == Fit.AVAILABLE } }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ShopStartScreen(ui: Ui, data: AppData) {
+    var chosen by rememberSaveable { mutableStateOf(false) }
+    var chainId by rememberSaveable { mutableStateOf<String?>(null) }
+    var storeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryIds by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+    var addingStore by rememberSaveable { mutableStateOf(false) }
+
+    val chain = data.chain(chainId)
+    val stores = data.stores.filter { it.chainId == chainId }
+    val count = data.visibleCount(ShoppingFilter(chain, categoryIds))
+
+    fun choose(id: String?) {
+        chosen = true
+        if (id != chainId) {
+            chainId = id
+            // Wer nur eine Filiale kennt, meint meistens die.
+            storeId = data.stores.filter { it.chainId == id }.singleOrNull()?.id
+        }
+    }
+
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        HamsternTopBar("Wo kaufst du ein?", ui::back)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Arrangement.spacedBy(24.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val tiles = data.chains.map { it.id to it.name } + (null to "Woanders")
+                tiles.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { (id, name) ->
+                            val c = data.chain(id)
+                            ChainTile(
+                                name, c?.let { Color(it.chain.color) }, data.visibleCount(ShoppingFilter(c)),
+                                chosen && chainId == id, Modifier.weight(1f),
+                            ) { choose(id) }
+                        }
+                        if (pair.size == 1) Box(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            if (chosen && chain != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Welche Filiale?", style = MaterialTheme.typography.titleMedium)
+                    Text("Mit Filiale lernt Hamstern den Laufweg und sortiert die Liste danach.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        stores.forEach { s -> ToggleChip(s.name, storeId == s.id, { storeId = if (storeId == s.id) null else s.id }) }
+                        ToggleChip("Neue Filiale", false, { addingStore = true }, icon = R.drawable.ic_plus)
+                    }
+                }
+            }
+
+            if (chosen) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Was suchst du?", style = MaterialTheme.typography.titleMedium)
+                    CategoryFilter(data, categoryIds, chain?.categoryIds) { categoryIds = it }
+                }
+            }
+        }
+        MainButton(
+            when {
+                !chosen -> "Laden auswählen"
+                count == 1 -> "Los, 1 Artikel"
+                else -> "Los, $count Artikel"
+            },
+            {
+                ui.repo.startShopping(chainId, storeId, categoryIds)
+                ui.nav.navigate(Routes.SHOP) { popUpTo(Routes.HOME) }
+            },
+            Modifier.fillMaxWidth().padding(16.dp), enabled = chosen,
+        )
+    }
+
+    if (addingStore && chain != null) {
+        StoreDialog(ui, chain, null, { addingStore = false }) { storeId = it }
+    }
+}
+
+@Composable
+private fun ChainTile(name: String, color: Color?, count: Int, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick, modifier.heightIn(min = 76.dp).semantics { role = Role.RadioButton; this.selected = selected },
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
+        border = if (selected) BorderStroke(2.dp, scheme.primary) else null,
+    ) {
+        Row(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Box(Modifier.size(14.dp).background(color ?: scheme.outline, CircleShape))
+            Column {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text("$count Artikel", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** "Nur Lebensmittel" oder einzelne Bereiche. Nichts gewählt heißt alles. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CategoryFilter(data: AppData, selected: Set<String>, range: Set<String>?, onChange: (Set<String>) -> Unit) {
+    val tree = data.tree
+    val inRange = tree.mids.filter { range == null || it.id in range }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ToggleChip("Alles", selected.isEmpty(), { onChange(emptySet()) })
+        tree.coarse.forEach { c ->
+            ToggleChip(c.name, c.id in selected, {
+                // Grob und fein schließen sich aus, sonst wäre unklar, was gilt.
+                onChange(if (c.id in selected) emptySet() else setOf(c.id))
+            })
+        }
+        inRange.forEach { mid ->
+            ToggleChip(mid.name, mid.id in selected, {
+                val mids = selected.filterTo(mutableSetOf()) { id -> tree[id]?.level == 2 }
+                onChange(if (mid.id in mids) mids - mid.id else mids + mid.id)
+            }, icon = categoryIcon(mid.icon))
+        }
+    }
+}

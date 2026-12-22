@@ -1,0 +1,179 @@
+package app.hamstern.ui.lists
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import app.hamstern.R
+import app.hamstern.data.AddResult
+import app.hamstern.data.AppData
+import app.hamstern.data.Product
+import app.hamstern.domain.normalize
+import app.hamstern.domain.parseEntry
+import app.hamstern.domain.sectionsByCategory
+import app.hamstern.ui.Routes
+import app.hamstern.ui.Ui
+import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.EmptyState
+import app.hamstern.ui.components.HamsternTopBar
+import app.hamstern.ui.components.Ic
+import app.hamstern.ui.components.ItemRow
+
+private const val RECENT_LIMIT = 15
+
+@Composable
+fun ListScreen(ui: Ui, data: AppData, listId: String) {
+    val list = data.lists.firstOrNull { it.id == listId }
+    if (list == null) {
+        LaunchedEffect(Unit) { ui.back() }
+        return
+    }
+    var menu by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+
+    val items = data.items.filter { it.item.listId == listId }
+    val sections = remember(items) { sectionsByCategory(items.filter { !it.item.checked }, data.tree) }
+    val recent = remember(items) {
+        val open = items.filter { !it.item.checked }.mapTo(mutableSetOf()) { normalize(it.item.name) }
+        items.filter { it.item.checked }.sortedByDescending { it.item.checkedAt }
+            .distinctBy { normalize(it.item.name) }.filter { normalize(it.item.name) !in open }.take(RECENT_LIMIT)
+    }
+
+    Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+        HamsternTopBar(list.name, ui::back, data.chain(list.defaultChainId)?.let { "Für ${it.name}" }) {
+            IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") }
+            Box {
+                IconButton({ menu = true }) { Ic(R.drawable.ic_dots_vertical, "Mehr") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Liste bearbeiten") }, { menu = false; editing = true }, leadingIcon = { Ic(R.drawable.ic_pencil, null) })
+                    DropdownMenuItem({ Text("Liste löschen") }, {
+                        menu = false
+                        ui.run { setListDeleted(listId, true) }
+                        ui.message("„${list.name}“ gelöscht", "Rückgängig") { setListDeleted(listId, false) }
+                    }, leadingIcon = { Ic(R.drawable.ic_trash, null) })
+                }
+            }
+        }
+
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (sections.isEmpty()) {
+                item("empty") {
+                    EmptyState(R.drawable.ic_basket, "Nichts auf der Liste", "Tippe unten ein, was fehlt, zum Beispiel „2x Hafermilch“.")
+                }
+            }
+            sections.forEach { section ->
+                item(section.key) { SectionHeader(section.title) }
+                items(section.items, key = { it.item.id }) { row ->
+                    ItemRow(row, data, onCheckedChange = { checked -> ui.check(row.item.id, row.item.name, checked) }, onClick = { ui.nav.navigate(Routes.item(row.item.id)) }, modifier = Modifier.animateItem())
+                }
+            }
+            if (recent.isNotEmpty()) {
+                item("recent") { SectionHeader("Zuletzt gekauft") }
+                items(recent, key = { it.item.id }) { row ->
+                    ItemRow(row, data, onCheckedChange = { ui.run { setChecked(row.item.id, it) } }, onClick = { ui.run { setChecked(row.item.id, false) } }, modifier = Modifier.animateItem())
+                }
+            }
+        }
+        QuickAdd(ui, data, listId)
+    }
+
+    if (editing) ListDialog(ui, data, list, { editing = false })
+}
+
+private fun Ui.check(id: String, name: String, checked: Boolean) {
+    run { setChecked(id, checked) }
+    if (checked) message("$name abgehakt", "Rückgängig") { setChecked(id, false) }
+}
+
+@Composable
+fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun QuickAdd(ui: Ui, data: AppData, listId: String) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val parsed = remember(text) { parseEntry(text) }
+    val suggestions = remember(text, data) { data.products.search(parsed.name, limit = 4) }
+
+    fun report(result: AddResult?) {
+        if (result is AddResult.AlreadyOnList) ui.message("${result.name} steht schon auf der Liste")
+    }
+    fun submit() {
+        val entry = text
+        if (entry.isBlank()) return
+        text = ""
+        ui.run { report(quickAdd(listId, entry)) }
+    }
+    fun pick(product: Product) {
+        text = ""
+        ui.run { report(addProduct(listId, product, parsed.quantity, parsed.unit)) }
+    }
+
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
+        Column {
+            suggestions.forEach { product ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { pick(product) }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    CategoryTile(product.categoryId, data.tree, size = 32.dp, icon = product.icon)
+                    Text(product.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text(data.tree.mid(product.categoryId)?.name.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (suggestions.isNotEmpty()) HorizontalDivider()
+            Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                OutlinedTextField(
+                    text, { text = it.take(120) }, Modifier.weight(1f),
+                    placeholder = { Text("Was fehlt?") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                )
+                FilledIconButton({ submit() }, Modifier.heightIn(min = 52.dp), enabled = text.isNotBlank(), shape = MaterialTheme.shapes.medium) {
+                    Ic(R.drawable.ic_plus, "Hinzufügen")
+                }
+            }
+        }
+    }
+}

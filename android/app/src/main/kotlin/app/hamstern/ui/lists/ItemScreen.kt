@@ -1,0 +1,156 @@
+package app.hamstern.ui.lists
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.hamstern.R
+import app.hamstern.data.AppData
+import app.hamstern.data.ItemDraft
+import app.hamstern.domain.UNIT_CHOICES
+import app.hamstern.domain.formatNumber
+import app.hamstern.domain.parseQuantity
+import app.hamstern.ui.Ui
+import app.hamstern.ui.components.CategoryPickerSheet
+import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.HamsternTopBar
+import app.hamstern.ui.components.Ic
+import app.hamstern.ui.components.MainButton
+import app.hamstern.ui.components.Panel
+import app.hamstern.ui.components.ToggleChip
+
+val StringSetSaver = listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
+    val row = data.items.firstOrNull { it.item.id == itemId }
+    if (row == null) {
+        LaunchedEffect(Unit) { ui.back() }
+        return
+    }
+    val item = row.item
+    var name by rememberSaveable { mutableStateOf(item.name) }
+    var quantity by rememberSaveable { mutableStateOf(item.quantity?.let(::formatNumber).orEmpty()) }
+    var unit by rememberSaveable { mutableStateOf(item.unit) }
+    var note by rememberSaveable { mutableStateOf(item.note.orEmpty()) }
+    var categoryId by rememberSaveable { mutableStateOf(item.categoryId) }
+    var chainIds by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.chainIds) }
+    var only by rememberSaveable { mutableStateOf(item.onlyAtChain) }
+    var requesters by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.requesterIds) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+
+    val quantityValid = quantity.isBlank() || parseQuantity(quantity) != null
+
+    Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+        HamsternTopBar("Artikel", ui::back) {
+            IconButton({
+                ui.run { setItemDeleted(itemId, true) }
+                ui.message("${item.name} gelöscht", "Rückgängig") { setItemDeleted(itemId, false) }
+            }) { Ic(R.drawable.ic_trash, "Artikel löschen") }
+        }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Arrangement.spacedBy(16.dp),
+        ) {
+            OutlinedTextField(name, { name = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences))
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    quantity, { quantity = it.take(8) }, Modifier.fillMaxWidth(), label = { Text("Menge") }, singleLine = true,
+                    isError = !quantityValid, supportingText = if (quantityValid) null else { { Text("Bitte eine Zahl eingeben, zum Beispiel 1,5") } },
+                    suffix = unit?.let { { Text(it) } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (UNIT_CHOICES + listOfNotNull(unit)).distinct().forEach { u -> ToggleChip(u, unit == u, { unit = if (unit == u) null else u }) }
+                }
+            }
+
+            Panel {
+                Row(Modifier.clickable { picking = true }.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    CategoryTile(categoryId, data.tree)
+                    Column(Modifier.weight(1f)) {
+                        Text(data.tree[categoryId]?.name ?: "Keine Kategorie", style = MaterialTheme.typography.titleMedium)
+                        val parents = data.tree.path(categoryId).drop(1).reversed().joinToString(" › ") { it.name }
+                        Text(parents.ifEmpty { "Antippen, um eine zu wählen" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Ic(R.drawable.ic_chevron_right, null)
+                }
+            }
+
+            Column {
+                Text("Wo kaufen?", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    data.chains.forEach { c ->
+                        ToggleChip(c.name, c.id in chainIds, { chainIds = if (c.id in chainIds) chainIds - c.id else chainIds + c.id })
+                    }
+                }
+                if (chainIds.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(only, role = Role.Switch, onValueChange = { only = it }).padding(vertical = 8.dp),
+                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Nur dort kaufen", style = MaterialTheme.typography.bodyLarge)
+                            Text("In anderen Läden wird der Artikel ausgeblendet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(only, null)
+                    }
+                }
+            }
+
+            if (data.persons.size > 1) {
+                Column {
+                    Text("Auf Wunsch von", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        data.persons.forEach { p ->
+                            ToggleChip(p.name, p.id in requesters, { requesters = if (p.id in requesters) requesters - p.id else requesters + p.id })
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(note, { note = it.take(300) }, Modifier.fillMaxWidth(), label = { Text("Notiz") }, placeholder = { Text("Am liebsten die mit weniger Zucker") }, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences))
+
+            data.person(item.addedBy)?.let {
+                Text("Eingetragen von ${if (it.id == data.meId) "dir" else it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        MainButton("Speichern", {
+            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, chainIds, only, requesters)
+            ui.run { updateItem(itemId, draft) }
+            ui.back()
+        }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid)
+    }
+
+    if (picking) CategoryPickerSheet(data.tree, categoryId, { picking = false }) { categoryId = it; picking = false }
+}

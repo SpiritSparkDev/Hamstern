@@ -1,0 +1,414 @@
+package app.hamstern.data
+
+import androidx.room.withTransaction
+import app.hamstern.domain.CategoryTree
+import app.hamstern.domain.Layout
+import app.hamstern.domain.PlacedZone
+import app.hamstern.domain.ProductIndex
+import app.hamstern.domain.buildLayout
+import app.hamstern.domain.normalize
+import app.hamstern.domain.parseEntry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOn
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+/** Alles, was die Oberfläche anzeigt, in einem konsistenten Stand. */
+class AppData(
+    val meId: String?,
+    val persons: List<Person>,
+    val tree: CategoryTree,
+    val chains: List<ChainWithCategories>,
+    val products: ProductIndex,
+    val lists: List<ShoppingList>,
+    val items: List<ItemWithRefs>,
+    val stores: List<Store>,
+    private val layoutInput: LayoutInput,
+) {
+    val me: Person? = persons.firstOrNull { it.id == meId }
+    val openItems: List<ItemWithRefs> = items.filter { !it.item.checked }
+
+    fun person(id: String?) = persons.firstOrNull { it.id == id }
+    fun chain(id: String?) = chains.firstOrNull { it.id == id }
+    fun store(id: String?) = stores.firstOrNull { it.id == id }
+
+    private val layouts = HashMap<String, Layout>()
+
+    fun layout(storeId: String): Layout = layouts.getOrPut(storeId) {
+        val walks = layoutInput.walks.filter { it.storeId == storeId }
+        val custom = layoutInput.layouts.firstOrNull { it.storeId == storeId }
+        buildLayout(
+            zones = layoutInput.zones.filter { it.storeId == storeId },
+            walks = walks,
+            events = layoutInput.events,
+            custom = custom?.let { l -> layoutInput.layoutZones.filter { it.layoutId == l.id } },
+        )
+    }
+
+    fun isCustomized(storeId: String) = layoutInput.layouts.any { it.storeId == storeId }
+}
+
+class LayoutInput(
+    val zones: List<StoreZone>,
+    val walks: List<Walk>,
+    val events: List<WalkEvent>,
+    val layouts: List<StoreLayout>,
+    val layoutZones: List<LayoutZone>,
+)
+
+/** Alle änderbaren Angaben zu einem Artikel. */
+data class ItemDraft(
+    val name: String,
+    val quantity: Double? = null,
+    val unit: String? = null,
+    val categoryId: String? = null,
+    val note: String? = null,
+    val chainIds: Set<String> = emptySet(),
+    val onlyAtChain: Boolean = false,
+    val requesterIds: Set<String> = emptySet(),
+)
+
+sealed interface AddResult {
+    data class Added(val itemId: String, val name: String) : AddResult
+    data class AlreadyOnList(val itemId: String, val name: String) : AddResult
+}
+
+class Repository(private val db: HamsternDb, val preferences: Preferences, scope: CoroutineScope) {
+    private val dao = db.dao()
+    val transfer = Transfer(db)
+
+    private val base = combine(preferences.meId, dao.persons(), dao.categories(), dao.chains(), dao.products()) { me, persons, cats, chains, products ->
+        Base(me, persons, CategoryTree(cats), chains, products)
+    }
+    private val layoutInput = combine(dao.zones(), dao.walks(), dao.walkEvents(), dao.layouts(), dao.layoutZones(), ::LayoutInput)
+
+    val data: StateFlow<AppData?> = combine(base, dao.lists(), dao.items(), dao.stores(), layoutInput) { b, lists, items, stores, layout ->
+        val listIds = lists.mapTo(mutableSetOf()) { it.id }
+        AppData(
+            meId = b.meId,
+            persons = b.persons,
+            tree = b.tree,
+            chains = b.chains,
+            products = ProductIndex(b.products, items.groupingBy { normalize(it.item.name) }.eachCount()),
+            lists = lists,
+            items = items.filter { it.item.listId in listIds },
+            stores = stores,
+            layoutInput = layout,
+        )
+    }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
+
+    private class Base(
+        val meId: String?,
+        val persons: List<Person>,
+        val tree: CategoryTree,
+        val chains: List<ChainWithCategories>,
+        val products: List<Product>,
+    )
+
+    /** Startdaten ergänzen. Läuft bei jedem Start, damit App-Updates neue Produkte mitbringen können. */
+    suspend fun prepare() = db.withTransaction {
+        dao.seedCategories(Catalog.categories)
+        dao.seedProducts(Catalog.products)
+        Catalog.chains.forEach { (chain, categories) ->
+            if (dao.seedChain(chain) != -1L) dao.insertChainCategories(categories)
+        }
+        // Aufnahmen ohne laufenden Einkauf (etwa aus einer Sicherung) können nicht fortgesetzt werden.
+        dao.openWalks().filter { it.id != preferences.session.value?.walkId }.forEach {
+            dao.put(it.copy(deletedAt = now(), updatedAt = now()))
+        }
+    }
+
+    // --- Personen -------------------------------------------------------------------------------
+
+    suspend fun createMe(name: String) {
+        val id = newId()
+        db.withTransaction {
+            val now = now()
+            dao.put(Person(id, name = name.trim(), color = 0, updatedAt = now))
+            val household = Household(newId(), "Mein Haushalt", id, now)
+            dao.put(household)
+            dao.put(HouseholdMember(household.id, id, "admin", now))
+        }
+        preferences.setMe(id)
+    }
+
+    suspend fun addPerson(name: String) = db.withTransaction {
+        val id = newId()
+        dao.put(Person(id, name = name.trim(), color = data.value?.persons.orEmpty().size, updatedAt = now()))
+        dao.household()?.let { dao.put(HouseholdMember(it.id, id, "member", now())) }
+    }
+
+    suspend fun renamePerson(id: String, name: String) {
+        dao.person(id)?.let { dao.put(it.copy(name = name.trim(), updatedAt = now())) }
+    }
+
+    suspend fun deletePerson(id: String) {
+        if (id == preferences.meId.value) return
+        dao.person(id)?.let { dao.put(it.copy(deletedAt = now(), updatedAt = now())) }
+    }
+
+    // --- Listen ---------------------------------------------------------------------------------
+
+    suspend fun saveList(id: String?, name: String, defaultChainId: String?, private: Boolean): String = db.withTransaction {
+        val now = now()
+        val household = if (private) null else dao.household()?.id
+        val visibility = if (private) Visibility.PRIVATE else Visibility.HOUSEHOLD
+        val old = id?.let { dao.list(it) }
+        val list = old?.copy(name = name.trim(), defaultChainId = defaultChainId, visibility = visibility, householdId = household, updatedAt = now)
+            ?: ShoppingList(newId(), name.trim(), preferences.meId.value, visibility, household, defaultChainId, now, now)
+        dao.put(list)
+        list.id
+    }
+
+    suspend fun setListDeleted(id: String, deleted: Boolean) {
+        dao.list(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
+
+    // --- Artikel --------------------------------------------------------------------------------
+
+    /** Schnelleingabe: "2x Hafermilch". Menge, Kategorie und Kette werden soweit möglich ergänzt. */
+    suspend fun quickAdd(listId: String, text: String): AddResult? {
+        val parsed = parseEntry(text)
+        if (parsed.name.isBlank()) return null
+        val guess = data.value?.products?.guess(parsed.name)
+        return add(listId, parsed.name.replaceFirstChar { it.uppercase() }, guess, parsed.quantity, parsed.unit)
+    }
+
+    suspend fun addProduct(listId: String, product: Product, quantity: Double? = null, unit: String? = null): AddResult =
+        add(listId, product.name, product, quantity, unit)
+
+    private suspend fun add(listId: String, name: String, product: Product?, quantity: Double?, unit: String?): AddResult = db.withTransaction {
+        val key = normalize(name)
+        val existing = dao.itemsOf(listId).firstOrNull { !it.checked && normalize(it.name) == key }
+        if (existing != null) {
+            if (quantity != null) dao.put(existing.copy(quantity = quantity, unit = unit, updatedAt = now()))
+            return@withTransaction AddResult.AlreadyOnList(existing.id, existing.name)
+        }
+        val now = now()
+        val item = Item(
+            id = newId(),
+            listId = listId,
+            // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
+            productId = product?.takeIf { normalize(it.name) == key }?.id,
+            name = name,
+            quantity = quantity,
+            unit = unit,
+            categoryId = product?.categoryId,
+            addedBy = preferences.meId.value,
+            createdAt = now,
+            updatedAt = now,
+        )
+        dao.put(item)
+        dao.list(listId)?.defaultChainId?.let { dao.insertItemChains(listOf(ItemChain(item.id, it))) }
+        AddResult.Added(item.id, name)
+    }
+
+    suspend fun updateItem(id: String, draft: ItemDraft) = db.withTransaction {
+        val old = dao.item(id) ?: return@withTransaction
+        val name = draft.name.trim()
+        val product = learnCategory(name, draft.categoryId, old)
+        dao.put(
+            old.copy(
+                name = name,
+                productId = product?.id,
+                quantity = draft.quantity,
+                unit = draft.unit,
+                categoryId = draft.categoryId,
+                note = draft.note?.trim()?.ifEmpty { null },
+                onlyAtChain = draft.onlyAtChain && draft.chainIds.isNotEmpty(),
+                updatedAt = now(),
+            ),
+        )
+        dao.clearItemChains(id)
+        dao.insertItemChains(draft.chainIds.map { ItemChain(id, it) })
+        dao.clearItemRequesters(id)
+        dao.insertItemRequesters(draft.requesterIds.map { ItemRequester(id, it) })
+    }
+
+    /** Merkt sich eine selbst gewählte Kategorie als eigenes Produkt, damit sie nächstes Mal stimmt. */
+    private suspend fun learnCategory(name: String, categoryId: String?, old: Item): Product? {
+        val known = data.value?.products?.exact(name)
+        if (categoryId == null || known?.categoryId == categoryId) return known
+        if (categoryId == old.categoryId && normalize(name) == normalize(old.name)) return known
+        val product = if (known?.createdBy != null) known.copy(categoryId = categoryId, updatedAt = now())
+        else newProduct(name, categoryId)
+        dao.put(product)
+        return product
+    }
+
+    private fun newProduct(name: String, categoryId: String?) =
+        Product(newId(), name.trim(), categoryId, createdBy = preferences.meId.value, updatedAt = now())
+
+    suspend fun setItemDeleted(id: String, deleted: Boolean) {
+        dao.item(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
+
+    suspend fun setChecked(id: String, checked: Boolean) = db.withTransaction {
+        val item = dao.item(id) ?: return@withTransaction
+        val now = now()
+        val session = preferences.session.value
+        dao.put(
+            item.copy(
+                checked = checked,
+                checkedBy = if (checked) preferences.meId.value else null,
+                checkedAt = if (checked) now else null,
+                checkedStoreId = if (checked) session?.storeId else null,
+                updatedAt = now,
+            ),
+        )
+        val walkId = session?.walkId ?: return@withTransaction
+        dao.removeWalkItem(walkId, id)
+        if (checked && session.currentZoneId != null) {
+            dao.put(WalkEvent(newId(), walkId, session.currentZoneId, id, item.categoryId, now))
+        }
+    }
+
+    // --- Barcodes -------------------------------------------------------------------------------
+
+    suspend fun productForBarcode(ean: String): Product? = dao.productForBarcode(ean)
+
+    suspend fun assignBarcode(ean: String, product: Product) =
+        dao.put(Barcode(ean, product.id, preferences.meId.value, now()))
+
+    suspend fun createProduct(name: String, categoryId: String?): Product = newProduct(name, categoryId).also { dao.put(it) }
+
+    // --- Ketten und Filialen --------------------------------------------------------------------
+
+    suspend fun saveChain(id: String?, name: String, categoryIds: Set<String>) = db.withTransaction {
+        val old = id?.let { dao.chain(it) }
+        val chain = old?.copy(name = name.trim(), updatedAt = now())
+            ?: Chain(newId(), name.trim(), CHAIN_COLORS[data.value?.chains.orEmpty().size % CHAIN_COLORS.size], preferences.meId.value, now())
+        dao.put(chain)
+        dao.clearChainCategories(chain.id)
+        dao.insertChainCategories(categoryIds.map { ChainCategory(chain.id, it) })
+    }
+
+    suspend fun setChainDeleted(id: String, deleted: Boolean) {
+        dao.chain(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
+
+    suspend fun saveStore(id: String?, chainId: String, name: String, address: String?): String {
+        val old = id?.let { dao.store(it) }
+        val cleanAddress = address?.trim()?.ifEmpty { null }
+        val store = old?.copy(chainId = chainId, name = name.trim(), address = cleanAddress, updatedAt = now())
+            ?: Store(newId(), chainId, name.trim(), cleanAddress, preferences.meId.value, now())
+        dao.put(store)
+        return store.id
+    }
+
+    suspend fun setStoreDeleted(id: String, deleted: Boolean) {
+        dao.store(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
+
+    // --- Einkauf und Aufnahme -------------------------------------------------------------------
+
+    fun startShopping(chainId: String?, storeId: String?, categoryIds: Set<String>) =
+        preferences.setSession(ShoppingSession(now(), chainId, storeId, categoryIds))
+
+    fun updateSession(change: (ShoppingSession) -> ShoppingSession) {
+        preferences.session.value?.let { preferences.setSession(change(it)) }
+    }
+
+    suspend fun finishShopping() {
+        if (preferences.session.value?.walkId != null) finishRecording(save = true)
+        preferences.setSession(null)
+    }
+
+    suspend fun startRecording() {
+        val session = preferences.session.value ?: return
+        val storeId = session.storeId ?: return
+        if (session.walkId != null) return
+        val now = now()
+        val walk = Walk(newId(), storeId, preferences.meId.value, now, null, now)
+        dao.put(walk)
+        preferences.setSession(session.copy(walkId = walk.id, currentZoneId = null))
+    }
+
+    /** Gibt zurück, wie viele Bereiche gespeichert wurden (0 = Aufnahme verworfen). */
+    suspend fun finishRecording(save: Boolean): Int {
+        val session = preferences.session.value ?: return 0
+        val walkId = session.walkId ?: return 0
+        val zones = db.withTransaction {
+            val walk = dao.openWalks().firstOrNull { it.id == walkId } ?: return@withTransaction 0
+            val count = dao.eventsOf(walkId).distinctBy { it.zoneId }.size
+            val keep = save && count > 0
+            val now = now()
+            dao.put(walk.copy(endedAt = now, updatedAt = now, deletedAt = if (keep) null else now))
+            if (keep) count else 0
+        }
+        preferences.setSession(session.copy(walkId = null, currentZoneId = null))
+        return zones
+    }
+
+    suspend fun enterZone(zoneId: String) {
+        val session = preferences.session.value ?: return
+        val walkId = session.walkId ?: return
+        if (session.currentZoneId == zoneId) return
+        dao.put(WalkEvent(newId(), walkId, zoneId, at = now()))
+        preferences.setSession(session.copy(currentZoneId = zoneId))
+    }
+
+    /** Bereich zu einer mittleren Kategorie holen oder anlegen. */
+    suspend fun zoneForCategory(storeId: String, category: Category): String = db.withTransaction {
+        dao.zonesOf(storeId).firstOrNull { it.categoryId == category.id && normalize(it.name) == normalize(category.name) }?.id
+            ?: createZone(storeId, category.name, category.id)
+    }
+
+    suspend fun createZone(storeId: String, name: String, categoryId: String?): String {
+        val zone = StoreZone(newId(), storeId, name.trim(), categoryId, now())
+        dao.put(zone)
+        return zone.id
+    }
+
+    suspend fun updateZone(zone: StoreZone, name: String, categoryId: String?) =
+        dao.put(zone.copy(name = name.trim(), categoryId = categoryId, updatedAt = now()))
+
+    /** Speichert Reihenfolge, Ausblendungen und Zwischenstopps als eigene Kopie des Layouts. */
+    suspend fun saveLayout(storeId: String, zones: List<PlacedZone>) = db.withTransaction {
+        val layout = dao.layoutOf(storeId)?.copy(updatedAt = now())
+            ?: StoreLayout(newId(), storeId, preferences.meId.value, updatedAt = now())
+        dao.put(layout)
+        dao.clearLayoutZones(layout.id)
+        dao.insertLayoutZones(zones.mapIndexed { i, z -> LayoutZone(layout.id, z.zone.id, i, z.hidden, z.isStopover) })
+    }
+
+    suspend fun addStopover(storeId: String, name: String, categoryId: String?, current: List<PlacedZone>) = db.withTransaction {
+        val id = createZone(storeId, name, categoryId)
+        val zone = dao.zonesOf(storeId).first { it.id == id }
+        saveLayout(storeId, current + PlacedZone(zone, isStopover = true))
+    }
+
+    suspend fun resetLayout(storeId: String) {
+        dao.layoutOf(storeId)?.let { dao.put(it.copy(deletedAt = now(), updatedAt = now())) }
+    }
+
+    // --- Sicherung ------------------------------------------------------------------------------
+
+    suspend fun export(): String = transfer.export(preferences.meId.value)
+
+    /** Führt eine Sicherung ein. Auf einem frischen Gerät wird auch die eigene Person übernommen. */
+    suspend fun import(text: String) {
+        val export = transfer.parse(text)
+        val fresh = preferences.meId.value == null
+        val me = export.meId?.takeIf { id -> export.tables.person.any { it.id == id && it.deletedAt == null } }
+        if (fresh && me == null) throw ImportException("Die Sicherung enthält kein Profil.")
+        transfer.merge(export.tables)
+        prepare()
+        if (fresh) preferences.setMe(me!!)
+    }
+
+    private fun newId() = UUID.randomUUID().toString()
+
+    /** Auf Millisekunden gekürzt, so genau speichert die Datenbank. */
+    private fun now(): Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+
+    private companion object {
+        val CHAIN_COLORS = listOf(0xFF7A4FBF, 0xFFD9622B, 0xFF1F8A8A, 0xFFB83280, 0xFF5B6B2F, 0xFF3D5A80).map { it.toInt() }
+    }
+}

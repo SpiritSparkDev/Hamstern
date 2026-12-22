@@ -1,0 +1,139 @@
+package app.hamstern.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.TypeConverters
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Database(
+    version = 1,
+    entities = [
+        Person::class, Household::class, HouseholdMember::class,
+        Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
+        ShoppingList::class, Item::class, ItemChain::class, ItemRequester::class,
+        Store::class, StoreZone::class, Walk::class, WalkEvent::class,
+        StoreLayout::class, LayoutZone::class,
+    ],
+)
+@TypeConverters(Converters::class)
+abstract class HamsternDb : RoomDatabase() {
+    abstract fun dao(): HamsternDao
+    abstract fun transferDao(): TransferDao
+
+    companion object {
+        fun open(context: Context): HamsternDb =
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").build()
+    }
+}
+
+@Dao
+interface HamsternDao {
+    // Beobachten: nur nicht gelöschte Zeilen
+    @Query("SELECT * FROM person WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun persons(): Flow<List<Person>>
+    @Query("SELECT * FROM household WHERE deleted_at IS NULL LIMIT 1") suspend fun household(): Household?
+    @Query("SELECT * FROM category WHERE deleted_at IS NULL ORDER BY position") fun categories(): Flow<List<Category>>
+    @Transaction @Query("SELECT * FROM chain WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun chains(): Flow<List<ChainWithCategories>>
+    @Query("SELECT * FROM product WHERE deleted_at IS NULL") fun products(): Flow<List<Product>>
+    @Query("SELECT * FROM shopping_list WHERE deleted_at IS NULL ORDER BY created_at") fun lists(): Flow<List<ShoppingList>>
+    @Transaction @Query("SELECT * FROM item WHERE deleted_at IS NULL ORDER BY created_at") fun items(): Flow<List<ItemWithRefs>>
+    @Query("SELECT * FROM store WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun stores(): Flow<List<Store>>
+    @Query("SELECT * FROM store_zone WHERE deleted_at IS NULL") fun zones(): Flow<List<StoreZone>>
+    @Query("SELECT * FROM walk WHERE deleted_at IS NULL ORDER BY started_at") fun walks(): Flow<List<Walk>>
+    @Query("SELECT * FROM walk_event ORDER BY at") fun walkEvents(): Flow<List<WalkEvent>>
+    @Query("SELECT * FROM store_layout WHERE deleted_at IS NULL") fun layouts(): Flow<List<StoreLayout>>
+    @Query("SELECT * FROM layout_zone ORDER BY position") fun layoutZones(): Flow<List<LayoutZone>>
+
+    // Einzelabfragen
+    @Query("SELECT * FROM person WHERE id = :id") suspend fun person(id: String): Person?
+    @Query("SELECT * FROM shopping_list WHERE id = :id") suspend fun list(id: String): ShoppingList?
+    @Query("SELECT * FROM item WHERE id = :id") suspend fun item(id: String): Item?
+    @Query("SELECT * FROM item WHERE list_id = :listId AND deleted_at IS NULL") suspend fun itemsOf(listId: String): List<Item>
+    @Query("SELECT * FROM store WHERE id = :id") suspend fun store(id: String): Store?
+    @Query("SELECT * FROM chain WHERE id = :id") suspend fun chain(id: String): Chain?
+    @Query("SELECT * FROM store_zone WHERE store_id = :storeId AND deleted_at IS NULL") suspend fun zonesOf(storeId: String): List<StoreZone>
+    @Query("SELECT * FROM walk WHERE ended_at IS NULL AND deleted_at IS NULL") suspend fun openWalks(): List<Walk>
+    @Query("SELECT * FROM walk_event WHERE walk_id = :walkId ORDER BY at") suspend fun eventsOf(walkId: String): List<WalkEvent>
+    @Query("SELECT * FROM store_layout WHERE store_id = :storeId AND deleted_at IS NULL LIMIT 1") suspend fun layoutOf(storeId: String): StoreLayout?
+    @Query("SELECT p.* FROM product p JOIN barcode b ON b.product_id = p.id WHERE b.ean = :ean AND b.deleted_at IS NULL AND p.deleted_at IS NULL")
+    suspend fun productForBarcode(ean: String): Product?
+
+    @Upsert suspend fun put(row: Person)
+    @Upsert suspend fun put(row: Household)
+    @Upsert suspend fun put(row: HouseholdMember)
+    @Upsert suspend fun put(row: Chain)
+    @Upsert suspend fun put(row: Product)
+    @Upsert suspend fun put(row: Barcode)
+    @Upsert suspend fun put(row: ShoppingList)
+    @Upsert suspend fun put(row: Item)
+    @Upsert suspend fun put(row: Store)
+    @Upsert suspend fun put(row: StoreZone)
+    @Upsert suspend fun put(row: Walk)
+    @Upsert suspend fun put(row: WalkEvent)
+    @Upsert suspend fun put(row: StoreLayout)
+
+    @Insert suspend fun insertChainCategories(rows: List<ChainCategory>)
+    @Query("DELETE FROM chain_category WHERE chain_id = :chainId") suspend fun clearChainCategories(chainId: String)
+    @Insert suspend fun insertItemChains(rows: List<ItemChain>)
+    @Query("DELETE FROM item_chain WHERE item_id = :itemId") suspend fun clearItemChains(itemId: String)
+    @Insert suspend fun insertItemRequesters(rows: List<ItemRequester>)
+    @Query("DELETE FROM item_requester WHERE item_id = :itemId") suspend fun clearItemRequesters(itemId: String)
+    @Query("DELETE FROM walk_event WHERE walk_id = :walkId AND item_id = :itemId") suspend fun removeWalkItem(walkId: String, itemId: String)
+    @Query("DELETE FROM walk_event WHERE walk_id = :walkId") suspend fun clearWalkEvents(walkId: String)
+    @Insert suspend fun insertLayoutZones(rows: List<LayoutZone>)
+    @Query("DELETE FROM layout_zone WHERE layout_id = :layoutId") suspend fun clearLayoutZones(layoutId: String)
+
+    // Startdaten: vorhandene Zeilen nie überschreiben
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun seedCategories(rows: List<Category>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun seedChain(row: Chain): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun seedProducts(rows: List<Product>)
+}
+
+/** Ganze Tabellen lesen und schreiben, für Export, Import und später den Abgleich mit dem Server. */
+@Dao
+interface TransferDao {
+    @Query("SELECT * FROM person") suspend fun persons(): List<Person>
+    @Query("SELECT * FROM household") suspend fun households(): List<Household>
+    @Query("SELECT * FROM household_member") suspend fun householdMembers(): List<HouseholdMember>
+    @Query("SELECT * FROM category ORDER BY level, position") suspend fun categories(): List<Category>
+    @Query("SELECT * FROM chain") suspend fun chains(): List<Chain>
+    @Query("SELECT * FROM chain_category") suspend fun chainCategories(): List<ChainCategory>
+    @Query("SELECT * FROM product") suspend fun products(): List<Product>
+    @Query("SELECT * FROM barcode") suspend fun barcodes(): List<Barcode>
+    @Query("SELECT * FROM shopping_list") suspend fun lists(): List<ShoppingList>
+    @Query("SELECT * FROM item") suspend fun items(): List<Item>
+    @Query("SELECT * FROM item_chain") suspend fun itemChains(): List<ItemChain>
+    @Query("SELECT * FROM item_requester") suspend fun itemRequesters(): List<ItemRequester>
+    @Query("SELECT * FROM store") suspend fun stores(): List<Store>
+    @Query("SELECT * FROM store_zone") suspend fun zones(): List<StoreZone>
+    @Query("SELECT * FROM walk") suspend fun walks(): List<Walk>
+    @Query("SELECT * FROM walk_event") suspend fun walkEvents(): List<WalkEvent>
+    @Query("SELECT * FROM store_layout") suspend fun layouts(): List<StoreLayout>
+    @Query("SELECT * FROM layout_zone") suspend fun layoutZones(): List<LayoutZone>
+
+    @Upsert suspend fun putPersons(rows: List<Person>)
+    @Upsert suspend fun putHouseholds(rows: List<Household>)
+    @Upsert suspend fun putHouseholdMembers(rows: List<HouseholdMember>)
+    @Upsert suspend fun putCategories(rows: List<Category>)
+    @Upsert suspend fun putChains(rows: List<Chain>)
+    @Upsert suspend fun putChainCategories(rows: List<ChainCategory>)
+    @Upsert suspend fun putProducts(rows: List<Product>)
+    @Upsert suspend fun putBarcodes(rows: List<Barcode>)
+    @Upsert suspend fun putLists(rows: List<ShoppingList>)
+    @Upsert suspend fun putItems(rows: List<Item>)
+    @Upsert suspend fun putItemChains(rows: List<ItemChain>)
+    @Upsert suspend fun putItemRequesters(rows: List<ItemRequester>)
+    @Upsert suspend fun putStores(rows: List<Store>)
+    @Upsert suspend fun putZones(rows: List<StoreZone>)
+    @Upsert suspend fun putWalks(rows: List<Walk>)
+    @Upsert suspend fun putWalkEvents(rows: List<WalkEvent>)
+    @Upsert suspend fun putLayouts(rows: List<StoreLayout>)
+    @Upsert suspend fun putLayoutZones(rows: List<LayoutZone>)
+}

@@ -1,0 +1,208 @@
+package app.hamstern.ui
+
+import android.content.Context
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.hamstern.HamsternApp
+import app.hamstern.MainActivity
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Ein ganzer Einkauf durch die echte Oberfläche: Liste füllen, im Lidl einkaufen, Laufweg aufnehmen,
+ * beim nächsten Mal danach sortiert bekommen. Screenshots landen in app/build/screenshots.
+ */
+@OptIn(ExperimentalTestApi::class, ExperimentalRoborazziApi::class)
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = HamsternApp::class, qualifiers = "w411dp-h891dp-xhdpi")
+class ShoppingFlowTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        captureScreenRoboImage("build/screenshots/$name.png")
+    }
+
+    private fun waitFor(text: String) = rule.waitUntilAtLeastOneExists(hasText(text, substring = true), 10_000)
+    private fun tap(text: String) {
+        waitFor(text)
+        rule.onAllNodesWithText(text).onFirst().performClick()
+    }
+    private fun tapIcon(description: String) = rule.onNodeWithContentDescription(description).performClick()
+    private fun type(label: String, text: String) = rule.onNode(hasText(label) and hasSetTextAction()).performTextInput(text)
+
+    private fun add(text: String, expected: String) {
+        type("Was fehlt?", text)
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitUntilAtLeastOneExists(hasContentDescription("$expected abhaken"), 10_000)
+    }
+
+    @Test fun `ein Einkauf mit Laufweg`() {
+        waitFor("Wie heißt du?")
+        shot("01-willkommen")
+        type("Wie heißt du?", "André")
+        tap("Loslegen")
+        waitFor("Noch keine Liste")
+        shot("02-leer")
+
+        tap("Mehr")
+        tap("Person")
+        waitFor("Neue Person")
+        type("Name", "Mia")
+        tap("Hinzufügen")
+        waitFor("Mia")
+        shot("03-mehr")
+        tap("Listen")
+
+        tap("Neue Liste")
+        waitFor("Private Liste")
+        type("Name", "Wocheneinkauf")
+        shot("04-neue-liste")
+        tap("Anlegen")
+        waitFor("Nichts auf der Liste")
+        add("2x Hafermilch", "Hafermilch")
+        add("Äpfel", "Äpfel")
+        add("500g Mehl", "Mehl")
+        add("Brot", "Brot")
+        add("Tiefkühlpizza", "Tiefkühlpizza")
+        add("Ladekabel", "Ladekabel")
+        add("Rewe Bio Joghurt", "Rewe Bio Joghurt")
+        type("Was fehlt?", "toma")
+        waitFor("Gehackte Tomaten")
+        shot("05-vorschlaege")
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        shot("06-liste")
+
+        // Nur bei Rewe, auf Wunsch von Mia
+        tap("Rewe Bio Joghurt")
+        waitFor("Wo kaufen?")
+        rule.onNodeWithText("Rewe").performScrollTo().performClick()
+        rule.onNodeWithText("Nur dort kaufen").performScrollTo().performClick()
+        rule.onNodeWithText("Mia").performScrollTo().performClick()
+        shot("07-artikel")
+        tap("Joghurt und Quark")
+        waitFor("Kategorie wählen")
+        shot("08-kategorie")
+        rule.onAllNodesWithText("Joghurt und Quark").onLast().performClick()
+        tap("Speichern")
+        waitFor("nur Rewe")
+        shot("09-liste-mit-kette")
+        tapIcon("Zurück")
+
+        waitFor("7 Artikel sind offen")
+        shot("10-start")
+
+        // Erster Einkauf mit Aufnahme
+        tap("Einkaufen gehen")
+        tap("Lidl")
+        tap("Neue Filiale")
+        waitFor("Neue Filiale von Lidl")
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Bahnhof")
+        tap("Speichern")
+        waitFor("Lidl Bahnhof")
+        shot("11-laden-waehlen")
+        tap("Los, 5 Artikel")
+        waitFor("Einkauf bei Lidl")
+        rule.onNodeWithText("Einkauf bei Lidl").assertIsDisplayed()
+        shot("12-einkauf")
+        tap("Aufnehmen")
+        waitFor("Wo bist du gerade?")
+        shot("13-aufnahme")
+        zone("Tiefkühlprodukte")
+        tapItem("Tiefkühlpizza")
+        shot("14-aufnahme-laeuft")
+        zone("Backwaren und Frühstück")
+        tapItem("Brot")
+        zone("Obst und Gemüse")
+        tapItem("Äpfel")
+        shot("15-im-wagen")
+        tap("Fertig")
+        waitFor("4 Artikel sind offen")
+
+        // Zweiter Einkauf: sortiert nach dem gelernten Laufweg
+        tap("Wocheneinkauf")
+        add("Birnen", "Birnen")
+        add("Brötchen", "Brötchen")
+        add("Eis", "Eis")
+        tapIcon("Zurück")
+        tap("Einkaufen gehen")
+        tap("Lidl")
+        waitFor("Los, 5 Artikel")
+        tap("Los, 5 Artikel")
+        waitFor("Sortiert nach deinem Laufweg")
+        shot("16-sortiert")
+        val order = listOf("Tiefkühlprodukte", "Backwaren und Frühstück", "Obst und Gemüse").map {
+            rule.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y
+        }
+        check(order == order.sorted()) { "Bereiche stehen nicht im gelernten Laufweg: $order" }
+
+        tapIcon("Nach Kategorie filtern")
+        waitFor("Was suchst du?")
+        shot("17-filter")
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-night-xhdpi")
+    @Test fun `Läden und Laufweg im Dunkelmodus`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        type("Wie heißt du?", "André")
+        tap("Loslegen")
+        tap("Läden")
+        waitFor("Edeka")
+        rule.onAllNodesWithText("Filiale").onFirst().performClick()
+        waitFor("Neue Filiale von")
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Mitte")
+        tap("Speichern")
+        waitFor("Mitte")
+        shot("20-laeden-dunkel")
+        rule.onNode(hasText("Mitte", substring = true)).performClick()
+        waitFor("Laufweg noch unbekannt")
+        tap("Zwischenstopp einfügen")
+        waitFor("Zum Beispiel Flaschenautomat")
+        type("Zum Beispiel Flaschenautomat", "Flaschenautomat")
+        tap("Speichern")
+        waitFor("So läufst du")
+        shot("21-laufweg-dunkel")
+        tapIcon("Zurück")
+        tap("Neue Kette")
+        waitFor("Was gibt es dort?")
+        shot("22-kette-dunkel")
+    }
+
+    private fun zone(name: String) {
+        waitFor("Anderer Bereich")
+        tap("Anderer Bereich")
+        waitFor("Eigener Bereich")
+        rule.onAllNodesWithText(name).onLast().performClick()
+        waitFor("Du bist bei: $name")
+    }
+
+    private fun tapItem(name: String) {
+        rule.onNode(hasScrollAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("im Wagen", substring = true)).not()).performScrollToNode(hasText(name))
+        rule.onNodeWithText(name).performClick()
+        rule.waitForIdle()
+    }
+}
