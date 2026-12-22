@@ -55,6 +55,8 @@ JDK 17 oder neuer und das Android-SDK (`ANDROID_HOME` oder `local.properties`).
 ./gradlew testDebugUnitTest    # Logik, Datenbank und ein ganzer Einkauf durch die Oberfläche
 ```
 
+Die Test-APK enthält nur arm64, damit sie klein bleibt. Für einen Emulator: `./gradlew assembleDebug -Pabi=x86_64`.
+
 Die Oberflächentests laufen ohne Emulator (Robolectric) und legen Screenshots in `app/build/screenshots` ab.
 Unter Linux braucht der Build eine UTF-8-Umgebung (`LC_ALL=C.UTF-8`), weil Testnamen Umlaute enthalten.
 

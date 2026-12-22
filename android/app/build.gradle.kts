@@ -20,9 +20,6 @@ android {
         targetSdk = 36
         versionCode = 4
         versionName = "0.4.0"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        }
     }
 
     signingConfigs {
@@ -39,8 +36,14 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Klein genug zum Verschicken. Für einen Emulator: ./gradlew assembleDebug -Pabi=x86_64
+            ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
+            // Lässt nur Ungenutztes aus großen Bibliotheken weg, siehe debug-rules.pro.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "debug-rules.pro")
         }
         release {
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -50,6 +53,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        // Native Bibliotheken komprimiert ablegen, das halbiert ihre Größe beim Herunterladen.
+        jniLibs.useLegacyPackaging = true
+        // Tabellen für Post-Quanten-Verfahren, kommen über PdfBox mit und werden nie gebraucht.
+        resources.excludes += "org/bouncycastle/pqc/**"
     }
 
     buildFeatures {
