@@ -225,6 +225,8 @@ private val LICENSES = listOf(
         THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     """.trimIndent(),
     "QR Code generator library" to "MIT License. Copyright (c) Project Nayuki. www.nayuki.io/page/qr-code-generator-library",
+    "Tesseract, Leptonica, Tesseract4Android" to "Texterkennung auf dem Gerät samt deutscher Sprachdaten (tessdata_fast). Apache License 2.0, Leptonica: BSD-2-Clause, Copyright (c) 2001-2025 Leptonica. www.apache.org/licenses/LICENSE-2.0",
+    "PdfBox-Android" to "Apache License 2.0. Liest Kassenzettel aus PDF-Dateien. www.apache.org/licenses/LICENSE-2.0",
     "ZXing-C++" to "Apache License 2.0. Strichcode-Erkennung auf dem Gerät. www.apache.org/licenses/LICENSE-2.0",
     "AndroidX, Jetpack Compose, Room, CameraX" to "Apache License 2.0. Copyright The Android Open Source Project. www.apache.org/licenses/LICENSE-2.0",
     "Kotlin, kotlinx.serialization, kotlinx.coroutines" to "Apache License 2.0. Copyright JetBrains s.r.o. www.apache.org/licenses/LICENSE-2.0",

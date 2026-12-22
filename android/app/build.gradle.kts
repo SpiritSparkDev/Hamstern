@@ -18,8 +18,8 @@ android {
         applicationId = "app.hamstern"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -43,7 +43,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -64,6 +64,7 @@ android {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("roborazzi.test.record", "true")
                 it.maxHeapSize = "3g"
+                it.maxParallelForks = 2
             }
         }
     }
@@ -90,6 +91,8 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.zxing.cpp)
     implementation(libs.qrcodegen)
+    implementation(libs.pdfbox)
+    implementation(libs.tesseract)
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(platform(libs.compose.bom))

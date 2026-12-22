@@ -47,6 +47,7 @@ import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.NameDialog
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.lists.StringSetSaver
+import app.hamstern.ui.settings.ActionRow
 
 @Composable
 fun StoresScreen(ui: Ui, data: AppData) {
@@ -62,7 +63,11 @@ fun StoresScreen(ui: Ui, data: AppData) {
                 }
             }
         }
+        item {
+            Panel { ActionRow(R.drawable.ic_receipt, "Kassenzettel einlesen", "Übernimmt die Preise ins Sortiment des Ladens") { ui.nav.navigate(Routes.receiptSource(ending = false)) } }
+        }
         items(data.chains, key = { it.id }) { chain ->
+            val assortment = data.assortment(chain.id)
             Panel {
                 Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -72,9 +77,15 @@ fun StoresScreen(ui: Ui, data: AppData) {
                     IconButton({ ui.nav.navigate(Routes.chain(chain.id)) }) { Ic(R.drawable.ic_pencil, "${chain.name} bearbeiten", Modifier.size(20.dp)) }
                 }
                 data.stores.filter { it.chainId == chain.id }.forEach { store -> StoreRow(data, store) { ui.nav.navigate(Routes.layout(store.id)) } }
-                TextButton({ addingTo = chain.id }, Modifier.padding(start = 4.dp, bottom = 4.dp)) {
-                    Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
-                    Text("Filiale", Modifier.padding(start = 6.dp))
+                Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+                    TextButton({ addingTo = chain.id }) {
+                        Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
+                        Text("Filiale", Modifier.padding(start = 6.dp))
+                    }
+                    TextButton({ ui.nav.navigate(Routes.assortment(chain.id)) }) {
+                        Ic(R.drawable.ic_coins, null, Modifier.size(18.dp))
+                        Text(if (assortment.isEmpty()) "Sortiment und Preise" else "Sortiment und Preise (${assortment.size})", Modifier.padding(start = 6.dp))
+                    }
                 }
             }
         }

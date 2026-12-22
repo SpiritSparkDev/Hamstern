@@ -48,6 +48,9 @@ import app.hamstern.ui.components.IconTile
 import app.hamstern.ui.components.ItemRow
 import app.hamstern.ui.components.categoryIcon
 import app.hamstern.ui.components.tintFor
+import app.hamstern.ui.components.MainButton
+import app.hamstern.ui.lists.MoveSheet
+import androidx.compose.material3.Surface
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +61,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
         LaunchedEffect(Unit) { ui.nav.popBackStack(Routes.HOME, false) }
         return
     }
+    var moving by rememberSaveable { mutableStateOf<String?>(null) }
     var filtering by rememberSaveable { mutableStateOf(false) }
 
     val chain = data.chain(session.chainId)
@@ -83,11 +87,6 @@ fun ShopScreen(ui: Ui, data: AppData) {
             listOfNotNull(store?.name, session.categoryIds.mapNotNull { data.tree[it]?.name }.joinToString().ifEmpty { null }).joinToString(" · ").ifEmpty { null },
         ) {
             IconButton({ filtering = true }) { Ic(R.drawable.ic_filter, "Nach Kategorie filtern") }
-            TextButton({
-                val recording = session.walkId != null
-                ui.run { finishShopping() }
-                if (recording) ui.message("Laufweg gespeichert")
-            }) { Text("Fertig") }
         }
         val total = open.size + inCart.size
         if (total > 0) {
@@ -107,7 +106,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
             if (open.isEmpty()) {
                 item("empty") {
                     if (inCart.isEmpty()) EmptyState(R.drawable.ic_basket, "Hier gibt es nichts zu holen", "Für diese Auswahl steht nichts auf deinen Listen.")
-                    else EmptyState(R.drawable.ic_circle_check, "Alles im Wagen", "Tippe oben auf „Fertig“, wenn du bezahlt hast.")
+                    else EmptyState(R.drawable.ic_circle_check, "Alles im Wagen", "Tippe unten auf „Einkauf fertig“, wenn du bezahlt hast.")
                 }
             }
             sections.forEach { section ->
@@ -135,7 +134,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
                         val fit = fitOf[row.item.id]
                         ItemRow(
                             row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(),
-                            shopping = true, currentChainId = chain?.id, listName = listNames[row.item.listId],
+                            shopping = true, currentChainId = chain?.id, currentStoreId = store?.id, onMove = { moving = row.item.id }, listName = listNames[row.item.listId],
                             mark = if (fit?.fromOtherShop == true) data.chains.firstOrNull { it.id in row.chainIds }?.let { Color(it.chain.color) } else null,
                             hint = when (fit) {
                                 Fit.ALSO_HERE -> "gab es hier auch schon"
@@ -169,13 +168,20 @@ fun ShopScreen(ui: Ui, data: AppData) {
                     Text("Im Wagen", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge)
                 }
                 items(inCart, key = { it.item.id }) { row ->
-                    ItemRow(row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(), shopping = true, currentChainId = chain?.id)
+                    ItemRow(row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(), shopping = true, currentChainId = chain?.id, currentStoreId = store?.id, listName = data.occasionOf(row.item))
                 }
             }
         }
         if (store != null && layout != null && chain != null) RecordingBar(ui, data, session, store, chain, layout)
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
+                data.costs(open + inCart, chain?.id, store?.id).text?.let { Text("Voraussichtlich $it", style = MaterialTheme.typography.titleMedium) }
+                MainButton("Einkauf fertig", { ui.nav.navigate(Routes.receiptSource(ending = true)) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_check)
+            }
+        }
     }
 
+    moving?.let { MoveSheet(ui, data, it) { moving = null } }
     if (filtering) {
         ModalBottomSheet({ filtering = false }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 32.dp), Arrangement.spacedBy(8.dp)) {

@@ -7,11 +7,15 @@ Mindestens Android 8.0.
 ## Was schon geht
 
 - Erst alles in einen gemeinsamen Topf eintippen, danach auf Läden und Listen verteilen
-- Eine Liste pro Laden, dazu auf Wunsch eigene, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
+- Eine Liste pro Laden, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
 - Rund 380 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“
 - Einkaufen: Kette oder Filiale wählen, nach Kategorie filtern. Was auf der Liste eines anderen Ladens steht, es hier
   laut früheren Einkäufen aber auch gibt, ist farbig markiert mit einsortiert
+- Artikel per Wischen oder über die drei Punkte vor dem Namen zu anderen Läden und Anlässen verschieben
+- Nach dem Einkauf den Kassenzettel fotografieren oder importieren (PDF oder Bild). So wächst pro Laden ein Sortiment mit
+  Preisen; Preise lassen sich auch von Hand eintragen
+- Voraussichtliche Kosten vor und während des Einkaufs
 - Laufweg einer Filiale aufnehmen; danach ist die Liste so sortiert, wie man durch den Laden läuft.
   Reihenfolge, Zwischenstopps und ausgeblendete Bereiche lassen sich von Hand anpassen
 - Barcode scannen und einmalig einem Produkt zuordnen (zxing-cpp, auf dem Gerät)
@@ -29,6 +33,18 @@ Daten sind mit AES-256-GCM verschlüsselt (`sync/Channel.kt`). Private Listen we
 Bekannte Grenzen: Der Schlüssel gilt für alle gekoppelten Geräte zusammen. Wer eine geteilte Liste nachträglich auf
 privat stellt, holt sie von den anderen Geräten nicht zurück. Ab targetSdk 37 braucht der Abgleich zusätzlich die
 Berechtigung `ACCESS_LOCAL_NETWORK`.
+
+## Kassenzettel
+
+Alles läuft auf dem Gerät (`receipt/`, `domain/Receipt.kt`), Bild und Text werden nicht gespeichert.
+
+1. Aus PDFs kommt der Text direkt (PdfBox-Android). Fotos und reine Bild-PDFs liest Tesseract mit deutschen Sprachdaten.
+2. `parseReceipt` erkennt Artikel, Mengen, Rabatte, Pfand, Datum und Summe. Stimmt die Summe nicht, sagt die App das.
+3. `matchReceipt` ordnet die Zeilen dem Einkauf zu: zuerst nach früher bestätigten Abkürzungen, dann nach Ähnlichkeit.
+4. Man prüft das Ergebnis; erst dann werden Preise gespeichert.
+
+Die Testzettel sind nachgebaut. Tesseract4Android kommt von jitpack.io, die Texterkennung selbst läuft nur auf einem
+echten Gerät und nicht in den Tests.
 
 ## Bauen und testen
 
@@ -52,6 +68,7 @@ Für eine richtige Veröffentlichung braucht es einen eigenen, geheimen Schlüss
 |---|---|
 | `data` | Room-Tabellen, Repository, Startkatalog, Export und Import |
 | `domain` | Reine Logik ohne Android: Einkaufsfilter, Laufweg, Texteingabe, Produktsuche |
+| `receipt` | Kassenzettel lesen: PDF, Foto, Texterkennung |
 | `sync` | Abgleich von Handy zu Handy |
 | `ui` | Compose-Bildschirme |
 

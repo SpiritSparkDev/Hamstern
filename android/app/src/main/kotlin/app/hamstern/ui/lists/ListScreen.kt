@@ -43,6 +43,7 @@ import app.hamstern.R
 import app.hamstern.data.AddResult
 import app.hamstern.data.AppData
 import app.hamstern.data.Product
+import app.hamstern.data.isOccasion
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.normalize
 import app.hamstern.domain.parseEntry
@@ -67,16 +68,21 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
     var menu by remember { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
 
-    val items = data.items.filter { it.item.listId == listId }
+    var moving by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val items = data.itemsFor(list)
+    val costs = data.costs(items.filter { !it.item.checked }, list.defaultChainId)
     val sections = remember(items) { sectionsByCategory(items.filter { !it.item.checked }, data.tree) }
     val recent = remember(items) {
         val open = items.filter { !it.item.checked }.mapTo(mutableSetOf()) { normalize(it.item.name) }
-        items.filter { it.item.checked }.sortedByDescending { it.item.checkedAt }
-            .distinctBy { normalize(it.item.name) }.filter { normalize(it.item.name) !in open }.take(RECENT_LIMIT)
+        val checked = items.filter { it.item.checked }.sortedByDescending { it.item.checkedAt }
+        // Bei einem Anlass zählt, was schon alles da ist. Eine Laden-Liste läuft dagegen ewig weiter und würde immer länger.
+        if (list.isOccasion) checked
+        else checked.distinctBy { normalize(it.item.name) }.filter { normalize(it.item.name) !in open }.take(RECENT_LIMIT)
     }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-        HamsternTopBar(list.name, ui::back, data.chain(list.defaultChainId)?.takeIf { it.name != list.name }?.let { "Für ${it.name}" }) {
+        HamsternTopBar(list.name, ui::back, listOfNotNull(data.chain(list.defaultChainId)?.takeIf { it.name != list.name }?.let { "Für ${it.name}" }, costs.text).joinToString(" · ").ifEmpty { null }) {
             IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") }
             Box {
                 IconButton({ menu = true }) { Ic(R.drawable.ic_dots_vertical, "Mehr") }
@@ -94,17 +100,18 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (sections.isEmpty()) {
                 item("empty") {
-                    EmptyState(R.drawable.ic_basket, "Nichts auf der Liste", "Tippe unten ein, was fehlt, zum Beispiel „2x Hafermilch“.")
+                    if (list.isOccasion && recent.isNotEmpty()) EmptyState(R.drawable.ic_circle_check, "Alles eingekauft", "Für „${list.name}“ ist alles da.")
+                    else EmptyState(R.drawable.ic_basket, "Nichts auf der Liste", "Tippe unten ein, was fehlt, zum Beispiel „2x Hafermilch“.")
                 }
             }
             sections.forEach { section ->
                 item(section.key) { SectionHeader(section.title) }
                 items(section.items, key = { it.item.id }) { row ->
-                    ItemRow(row, data, onCheckedChange = { checked -> ui.check(row.item.id, row.item.name, checked) }, onClick = { ui.nav.navigate(Routes.item(row.item.id)) }, modifier = Modifier.animateItem())
+                    ItemRow(row, data, onCheckedChange = { checked -> ui.check(row.item.id, row.item.name, checked) }, onClick = { ui.nav.navigate(Routes.item(row.item.id)) }, modifier = Modifier.animateItem(), listName = if (list.isOccasion) null else data.occasionOf(row.item), onMove = { moving = row.item.id })
                 }
             }
             if (recent.isNotEmpty()) {
-                item("recent") { SectionHeader("Zuletzt gekauft") }
+                item("recent") { SectionHeader("Eingekauft") }
                 items(recent, key = { it.item.id }) { row ->
                     ItemRow(row, data, onCheckedChange = { ui.run { setChecked(row.item.id, it) } }, onClick = { ui.run { setChecked(row.item.id, false) } }, modifier = Modifier.animateItem())
                 }
@@ -113,6 +120,7 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
         QuickAdd(ui, data, listId, "Was fehlt?")
     }
 
+    moving?.let { MoveSheet(ui, data, it) { moving = null } }
     if (editing) ListDialog(ui, list, { editing = false })
 }
 

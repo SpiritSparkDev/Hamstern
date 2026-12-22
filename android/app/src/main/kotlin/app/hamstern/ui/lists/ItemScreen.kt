@@ -36,10 +36,15 @@ import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.ItemDraft
+import app.hamstern.data.PriceEntry
 import app.hamstern.data.moveChains
 import app.hamstern.domain.UNIT_CHOICES
 import app.hamstern.domain.formatNumber
+import app.hamstern.domain.formatQuantity
+import app.hamstern.domain.isMeasured
+import app.hamstern.domain.parseCents
 import app.hamstern.domain.parseQuantity
+import app.hamstern.ui.stores.describe
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryPickerSheet
 import app.hamstern.ui.components.CategoryTile
@@ -71,6 +76,9 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     var listId by rememberSaveable { mutableStateOf(item.listId) }
     var picking by rememberSaveable { mutableStateOf(false) }
 
+    var price by rememberSaveable { mutableStateOf("") }
+
+    val priceValid = price.isBlank() || parseCents(price) != null
     val quantityValid = quantity.isBlank() || parseQuantity(quantity) != null
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
@@ -96,6 +104,21 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                     (UNIT_CHOICES + listOfNotNull(unit)).distinct().forEach { u -> ToggleChip(u, unit == u, { unit = if (unit == u) null else u }) }
                 }
             }
+
+            // Nach Gewicht gilt der Preis für die ganze Menge, sonst für ein Stück.
+            val amount = parseQuantity(quantity) ?: 1.0
+            val measured = isMeasured(unit)
+            val last = data.prices.history(item.productId, name).firstOrNull()
+            OutlinedTextField(
+                price, { price = it.take(9) }, Modifier.fillMaxWidth(),
+                label = { Text(if (measured) "Preis für ${formatQuantity(amount, unit)}" else "Preis pro Stück oder Packung") },
+                singleLine = true, isError = !priceValid, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                supportingText = when {
+                    !priceValid -> { { Text("Bitte einen Betrag eingeben, zum Beispiel 1,19") } }
+                    last != null -> { { Text("Zuletzt ${last.describe(data)}") } }
+                    else -> null
+                },
+            )
 
             Panel {
                 Row(Modifier.clickable { picking = true }.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -162,9 +185,16 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
         }
         MainButton("Speichern", {
             val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, chainIds, only, requesters, listId)
-            ui.run { updateItem(itemId, draft) }
+            val entry = parseCents(price)?.let { cents ->
+                PriceEntry(name, cents, if (isMeasured(unit)) parseQuantity(quantity) ?: 1.0 else 1.0, unit.takeIf(::isMeasured), itemId)
+            }
+            val chainId = data.lists.firstOrNull { it.id == listId }?.defaultChainId ?: chainIds.firstOrNull()
+            ui.run {
+                updateItem(itemId, draft)
+                if (entry != null) savePrices(listOf(entry), chainId, null)
+            }
             ui.back()
-        }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid)
+        }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid && priceValid)
     }
 
     if (picking) CategoryPickerSheet(data.tree, categoryId, { picking = false }) { categoryId = it; picking = false }

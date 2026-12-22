@@ -27,6 +27,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -61,6 +62,12 @@ import app.hamstern.ui.settings.SettingsScreen
 import app.hamstern.ui.settings.WelcomeScreen
 import app.hamstern.ui.shop.ShopScreen
 import app.hamstern.ui.shop.ShopStartScreen
+import app.hamstern.receipt.ReceiptReader
+import app.hamstern.ui.receipt.ManualPricesScreen
+import app.hamstern.ui.receipt.ReceiptCameraScreen
+import app.hamstern.ui.receipt.ReceiptScreen
+import app.hamstern.ui.receipt.ReceiptSourceScreen
+import app.hamstern.ui.stores.AssortmentScreen
 import app.hamstern.ui.stores.ChainScreen
 import app.hamstern.ui.stores.LayoutScreen
 import app.hamstern.ui.stores.StoresScreen
@@ -69,7 +76,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Was jeder Bildschirm braucht. Schreibvorgänge laufen im App-Scope und überleben das Verlassen des Bildschirms. */
-class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState) {
+class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader) {
     fun run(block: suspend Repository.() -> Unit): Job = scope.launch { repo.block() }
 
     fun message(text: String, action: String? = null, onAction: suspend Repository.() -> Unit = {}) {
@@ -98,6 +105,12 @@ object Routes {
     fun item(id: String) = "item/$id"
     fun scan(listId: String) = "scan/$listId"
     fun chain(id: String?) = "chain/${id ?: "new"}"
+    /** [ending]: Damit ist auch der laufende Einkauf beendet. Sonst wird nur ein Kassenzettel nachgetragen. */
+    fun receiptSource(ending: Boolean) = "receipt-source/$ending"
+    fun receiptCamera(ending: Boolean) = "receipt-camera/$ending"
+    fun receipt(ending: Boolean) = "receipt/$ending"
+    const val PRICES = "prices"
+    fun assortment(chainId: String) = "assortment/$chainId"
     fun layout(storeId: String) = "layout/$storeId"
 }
 
@@ -115,7 +128,7 @@ fun HamsternRoot(app: HamsternApp) {
     val data by repo.data.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
-    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar) }
+    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar, app.receipts) }
     val current = data
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -133,7 +146,11 @@ fun HamsternRoot(app: HamsternApp) {
 @Composable
 private fun Main(ui: Ui, data: AppData) {
     val nav = ui.nav
-    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    val entry = nav.currentBackStackEntryAsState().value
+    val route = entry?.destination?.route
+    // Eine Meldung gehört zu dem Bildschirm, auf dem sie entstand. Beim Zurückgehen bleibt sie, auf einem neuen Bildschirm stört sie nur.
+    val visited = remember { mutableSetOf<String>() }
+    LaunchedEffect(entry?.id) { if (entry != null && visited.add(entry.id)) ui.snackbar.currentSnackbarData?.dismiss() }
     val session by ui.repo.preferences.session.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -180,6 +197,11 @@ private fun Main(ui: Ui, data: AppData) {
                 composable("item/{id}") { ItemScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("scan/{id}") { ScanScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("chain/{id}") { ChainScreen(ui, data, it.arguments?.getString("id")?.takeIf { id -> id != "new" }) }
+                composable("assortment/{id}") { AssortmentScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
+                composable("receipt-source/{ending}") { ReceiptSourceScreen(ui, data, it.arguments?.getString("ending") == "true") }
+                composable("receipt-camera/{ending}") { ReceiptCameraScreen(ui, it.arguments?.getString("ending") == "true") }
+                composable("receipt/{ending}") { ReceiptScreen(ui, data, it.arguments?.getString("ending") == "true") }
+                composable(Routes.PRICES) { ManualPricesScreen(ui, data) }
                 composable("layout/{id}") { LayoutScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
             }
         }

@@ -48,6 +48,7 @@ import app.hamstern.ui.components.categoryIcon
 import app.hamstern.ui.lists.StringSetSaver
 import app.hamstern.ui.stores.StoreDialog
 
+private fun AppData.rows(filter: ShoppingFilter) = openItems.filter { fit(it, filter, tree).isShown }
 private fun AppData.fits(filter: ShoppingFilter): List<Fit> = openItems.map { fit(it, filter, tree) }.filter { it.isShown }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -61,7 +62,9 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
 
     val chain = data.chain(chainId)
     val stores = data.stores.filter { it.chainId == chainId }
-    val count = data.fits(data.shoppingFilter(chainId, categoryIds)).size
+    val rows = data.rows(data.shoppingFilter(chainId, categoryIds))
+    val count = rows.size
+    val costs = data.costs(rows, chainId, storeId)
 
     fun choose(id: String?) {
         chosen = true
@@ -112,6 +115,7 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
                 }
             }
         }
+        if (chosen) costs.text?.let { Text("Voraussichtlich $it", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), style = MaterialTheme.typography.titleMedium) }
         MainButton(
             when {
                 !chosen -> "Laden auswählen"

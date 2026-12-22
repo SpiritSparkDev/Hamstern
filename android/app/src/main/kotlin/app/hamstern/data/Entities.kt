@@ -265,6 +265,53 @@ data class ChainWithCategories(
     val categoryIds: Set<String> get() = categories.mapTo(mutableSetOf()) { it.categoryId }
 }
 
+enum class ReceiptSource {
+    @SerialName("pdf") PDF,
+    @SerialName("photo") PHOTO,
+}
+
+/** Ein eingelesener Kassenzettel. Das Bild selbst wird nicht aufbewahrt. */
+@Serializable
+@Entity(tableName = "receipt")
+data class Receipt(
+    @PrimaryKey val id: String,
+    @SerialName("person_id") @ColumnInfo("person_id") val personId: String?,
+    @SerialName("chain_id") @ColumnInfo("chain_id") val chainId: String?,
+    @SerialName("store_id") @ColumnInfo("store_id") val storeId: String?,
+    @SerialName("purchased_at") @ColumnInfo("purchased_at") val purchasedAt: Timestamp,
+    @SerialName("total_cents") @ColumnInfo("total_cents") val totalCents: Int?,
+    val source: ReceiptSource,
+    @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
+    @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
+)
+
+/**
+ * Was etwas zu einem Zeitpunkt gekostet hat, vom Kassenzettel oder von Hand. Alle Zeilen einer Kette zusammen sind ihr
+ * Sortiment mit Preisverlauf, und raw_text merkt sich, wie das Produkt dort auf dem Kassenzettel heißt.
+ */
+@Serializable
+@Entity(tableName = "price", indices = [Index("chain_id")])
+data class Price(
+    @PrimaryKey val id: String,
+    /** Leer = Preis ohne Angabe, wo er gilt. */
+    @SerialName("chain_id") @ColumnInfo("chain_id") val chainId: String?,
+    @SerialName("store_id") @ColumnInfo("store_id") val storeId: String?,
+    @SerialName("product_id") @ColumnInfo("product_id") val productId: String?,
+    val name: String,
+    @SerialName("item_id") @ColumnInfo("item_id") val itemId: String? = null,
+    @SerialName("receipt_id") @ColumnInfo("receipt_id") val receiptId: String? = null,
+    @SerialName("raw_text") @ColumnInfo("raw_text") val rawText: String? = null,
+    /** Bezahlter Betrag für die ganze Menge. */
+    @SerialName("amount_cents") @ColumnInfo("amount_cents") val amountCents: Int,
+    val quantity: Double,
+    /** Leer = Stück. */
+    val unit: String? = null,
+    @SerialName("observed_at") @ColumnInfo("observed_at") val observedAt: Timestamp,
+    @SerialName("added_by") @ColumnInfo("added_by") val addedBy: String?,
+    @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
+    @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
+)
+
 /** Dieser Artikel stand schon einmal für diese Kette auf der Liste oder wurde dort gekauft. */
 data class KnownOffer(
     val name: String,

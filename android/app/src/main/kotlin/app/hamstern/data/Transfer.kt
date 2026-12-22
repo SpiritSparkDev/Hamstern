@@ -51,6 +51,8 @@ data class Tables(
     @SerialName("walk_event") val walkEvent: List<WalkEvent> = emptyList(),
     @SerialName("store_layout") val storeLayout: List<StoreLayout> = emptyList(),
     @SerialName("layout_zone") val layoutZone: List<LayoutZone> = emptyList(),
+    val receipt: List<Receipt> = emptyList(),
+    val price: List<Price> = emptyList(),
 )
 
 fun Tables.sharedOnly(): Tables {
@@ -75,6 +77,8 @@ fun Tables.sharedOnly(): Tables {
         item = items.map { if (it.productId == null || it.productId in productIds) it else it.copy(productId = null) },
         itemChain = itemChain.filter { it.itemId in itemIds },
         itemRequester = itemRequester.filter { it.itemId in itemIds },
+        price = price.filter { it.itemId == null || it.itemId in itemIds }.filter { normalize(it.name) !in hiddenNames }
+            .map { if (it.productId == null || it.productId in productIds) it else it.copy(productId = null) },
         walk = walks,
         walkEvent = walkEvent.filter { it.walkId in walkIds && (it.itemId == null || it.itemId in itemIds) },
     )
@@ -155,6 +159,9 @@ class Transfer(private val db: HamsternDb) {
         val layouts = newer(old.storeLayout, i.storeLayout, { it.id }, { it.updatedAt })
         dao.putLayouts(layouts)
         replaceChildren(layouts, { it.id }, i.layoutZone, { it.layoutId }, db.dao()::clearLayoutZones, dao::putLayoutZones)
+
+        dao.putReceipts(newer(old.receipt, i.receipt, { it.id }, { it.updatedAt }))
+        dao.putPrices(newer(old.price, i.price, { it.id }, { it.updatedAt }))
     }
 
     private fun <T> newer(old: List<T>, new: List<T>, id: (T) -> String, updatedAt: (T) -> Instant): List<T> {
@@ -194,5 +201,7 @@ class Transfer(private val db: HamsternDb) {
         walkEvent = dao.walkEvents(),
         storeLayout = dao.layouts(),
         layoutZone = dao.layoutZones(),
+        receipt = dao.receipts(),
+        price = dao.prices(),
     )
 }

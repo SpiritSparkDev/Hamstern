@@ -1,7 +1,9 @@
 package app.hamstern.data
 
 import androidx.room.withTransaction
+import app.hamstern.domain.Costs
 import app.hamstern.domain.KnownHere
+import app.hamstern.domain.PriceBook
 import app.hamstern.domain.ShoppingFilter
 import app.hamstern.domain.CategoryTree
 import app.hamstern.domain.Layout
@@ -35,7 +37,8 @@ class AppData(
     val items: List<ItemWithRefs>,
     val stores: List<Store>,
     private val layoutInput: LayoutInput,
-    offers: List<KnownOffer> = emptyList(),
+    offers: List<KnownOffer>,
+    val prices: PriceBook,
 ) {
     private val offersByChain = offers.groupBy { it.chainId }
     private val knownAt = HashMap<String, KnownHere>()
@@ -57,6 +60,45 @@ class AppData(
         val byId = lists.associateBy { it.id }
         // items ist nach Anlage sortiert, der letzte Eintrag gewinnt.
         items.mapNotNull { row -> byId[row.item.listId]?.let { normalize(row.item.name) to it } }.toMap()
+    }
+
+    /** Was auf dieser Liste steht. Bei einem Laden zählen auch Artikel für einen Anlass, die dort gekauft werden sollen. */
+    fun itemsFor(list: ShoppingList): List<ItemWithRefs> {
+        val chainId = list.defaultChainId ?: return items.filter { it.item.listId == list.id }
+        return items.filter { it.item.listId == list.id || (chainId in it.chainIds && it.item.listId in occasionIds) }
+    }
+
+    private val occasionIds = lists.filter { it.isOccasion }.mapTo(mutableSetOf()) { it.id }
+
+    /** Name des Anlasses, zu dem ein Artikel gehört. */
+    fun occasionOf(item: Item): String? = item.listId.takeIf { it in occasionIds }?.let { id -> lists.first { it.id == id }.name }
+
+    /** Bei welcher Kette ein Artikel voraussichtlich gekauft wird. */
+    fun likelyChain(row: ItemWithRefs): String? = lists.firstOrNull { it.id == row.item.listId }?.defaultChainId ?: row.chainIds.firstOrNull()
+
+    /** Voraussichtliche Kosten. Ohne [chainId] zählt der Laden, für den der Artikel vorgesehen ist. */
+    fun costs(rows: List<ItemWithRefs>, chainId: String? = null, storeId: String? = null): Costs {
+        val byItem = rows.associateBy { it.item.id }
+        return prices.costs(rows.map { it.item }, { chainId ?: likelyChain(byItem.getValue(it.id)) }, storeId)
+    }
+
+    /** Gekauftes ohne Preis, das zu einem Kassenzettel dieser Kette passt. */
+    fun boughtWithoutPrice(chainId: String?, from: Instant, to: Instant): List<Item> = items.map { it.item }.filter { item ->
+        val at = item.checkedAt
+        item.checked && at != null && at in from..to && (chainId == null || item.checkedChainId == null || item.checkedChainId == chainId) &&
+            prices.history(item.productId, item.name).none { it.itemId == item.id }
+    }
+
+    /** Was es bei dieser Kette gibt: alles, was dort schon gekauft oder mit einem Preis versehen wurde. */
+    fun assortment(chainId: String): List<Assorted> {
+        val byName = LinkedHashMap<String, Assorted>()
+        prices.ofChain(chainId).forEach { p ->
+            byName.merge(normalize(p.name), Assorted(p.name, products.exact(p.name)?.categoryId, listOf(p))) { a, b -> a.copy(prices = a.prices + b.prices) }
+        }
+        items.filter { it.item.checked && (it.item.checkedChainId ?: likelyChain(it)) == chainId }.forEach { row ->
+            byName.getOrPut(normalize(row.item.name)) { Assorted(row.item.name, row.item.categoryId, emptyList()) }
+        }
+        return byName.values.sortedBy { normalize(it.name) }
     }
 
     fun person(id: String?) = persons.firstOrNull { it.id == id }
@@ -82,13 +124,15 @@ class AppData(
     fun isCustomized(storeId: String) = ownLayout(storeId) != null
 }
 
+/** Ein Produkt im Sortiment einer Kette, Preise neueste zuerst. */
+data class Assorted(val name: String, val categoryId: String?, val prices: List<Price>)
+
 class LayoutInput(
     val zones: List<StoreZone>,
     val walks: List<Walk>,
     val events: List<WalkEvent>,
     val layouts: List<StoreLayout>,
     val layoutZones: List<LayoutZone>,
-    val offers: List<KnownOffer> = emptyList(),
 )
 
 /** Alle änderbaren Angaben zu einem Artikel. */
@@ -114,9 +158,22 @@ sealed interface Target {
 /** Wo ein Artikel vor dem Verteilen stand, für "Rückgängig". */
 data class Placement(val itemId: String, val listId: String, val chainIds: List<String>)
 
-/** Ketten eines Artikels nach dem Wechsel von einer Liste auf eine andere. */
+/** Eine selbst angelegte Liste, etwa für eine Party. Ihre Artikel können trotzdem einem Laden zugeordnet sein. */
+val ShoppingList.isOccasion get() = !isInbox && defaultChainId == null
+
+/** Ketten eines Artikels nach dem Wechsel von einer Liste auf eine andere. Beim Wechsel zu einem Anlass bleibt der Laden. */
 fun moveChains(chainIds: Set<String>, from: ShoppingList?, to: ShoppingList?): Set<String> =
-    chainIds - setOfNotNull(from?.defaultChainId) + setOfNotNull(to?.defaultChainId)
+    if (to?.isOccasion == true) chainIds else chainIds - setOfNotNull(from?.defaultChainId) + setOfNotNull(to?.defaultChainId)
+
+/** Ein geprüfter Preis, bereit zum Speichern. */
+data class PriceEntry(
+    val name: String,
+    val amountCents: Int,
+    val quantity: Double = 1.0,
+    val unit: String? = null,
+    val itemId: String? = null,
+    val rawText: String? = null,
+)
 
 sealed interface AddResult {
     data class Added(val itemId: String, val name: String) : AddResult
@@ -134,11 +191,10 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
     private val base = combine(preferences.meId, dao.persons(), dao.categories(), dao.chains(), dao.products()) { me, persons, cats, chains, products ->
         Base(me, persons, CategoryTree(cats), chains, products)
     }
-    private val layoutInput = combine(dao.zones(), dao.walks(), dao.walkEvents(), dao.layouts(), dao.layoutZones()) { zones, walks, events, layouts, layoutZones ->
-        LayoutInput(zones, walks, events, layouts, layoutZones)
-    }.combine(dao.knownOffers()) { input, offers -> LayoutInput(input.zones, input.walks, input.events, input.layouts, input.layoutZones, offers) }
+    private val layoutInput = combine(dao.zones(), dao.walks(), dao.walkEvents(), dao.layouts(), dao.layoutZones(), ::LayoutInput)
+    private val shopping = combine(layoutInput, dao.knownOffers(), dao.prices()) { layout, offers, prices -> Triple(layout, offers, PriceBook(prices)) }
 
-    val data: StateFlow<AppData?> = combine(base, dao.lists(), dao.items(), dao.stores(), layoutInput) { b, lists, items, stores, layout ->
+    val data: StateFlow<AppData?> = combine(base, dao.lists(), dao.items(), dao.stores(), shopping) { b, lists, items, stores, (layout, offers, prices) ->
         val listIds = lists.mapTo(mutableSetOf()) { it.id }
         AppData(
             meId = b.meId,
@@ -151,7 +207,8 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
             items = items.filter { it.item.listId in listIds },
             stores = stores,
             layoutInput = layout,
-            offers = layout.offers,
+            offers = offers,
+            prices = prices,
         )
     }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -295,6 +352,30 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         itemIds.mapNotNull { move(it, list) }
     }
 
+    /**
+     * Ordnet Artikel einem Laden zu. Gehören sie zu einem Anlass, bleiben sie dort und merken sich nur den Laden,
+     * sonst wechseln sie auf dessen Liste.
+     */
+    suspend fun assignShop(itemIds: Collection<String>, chainId: String): List<Placement> = db.withTransaction {
+        val (forOccasion, others) = itemIds.partition { id -> dao.item(id)?.let { dao.list(it.listId) }?.isOccasion == true }
+        val kept = forOccasion.mapNotNull { id ->
+            val item = dao.item(id) ?: return@mapNotNull null
+            val before = Placement(id, item.listId, dao.chainsOf(id))
+            place(item, item.listId, listOf(chainId))
+            before
+        }
+        // Damit der Laden auf der Startseite auftaucht, auch wenn dort nur Artikel für Anlässe anstehen.
+        if (kept.isNotEmpty() && dao.listForChain(chainId) == null) dao.chain(chainId)?.let { saveList(null, it.name, it.id, private = false) }
+        kept + if (others.isEmpty()) emptyList() else distribute(others, Target.OfChain(chainId))
+    }
+
+    /** Nimmt Artikel aus ihrem Anlass heraus: zurück zum Laden, oder in den Topf, wenn keiner feststeht. */
+    suspend fun leaveOccasion(itemId: String): List<Placement> = db.withTransaction {
+        val chainId = dao.chainsOf(itemId).firstOrNull()
+        val inbox = dao.inboxes().firstOrNull()
+        distribute(listOf(itemId), if (chainId != null) Target.OfChain(chainId) else Target.OfList(inbox?.id ?: return@withTransaction emptyList()))
+    }
+
     /** Die Kette der alten Liste fällt weg, die der neuen kommt dazu. Selbst gewählte Ketten bleiben. */
     private suspend fun move(itemId: String, list: ShoppingList): Placement? {
         val item = dao.item(itemId) ?: return null
@@ -400,6 +481,41 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         if (checked && session.currentZoneId != null) {
             dao.put(WalkEvent(newId(), walkId, session.currentZoneId, id, item.categoryId, now))
         }
+    }
+
+    // --- Preise ---------------------------------------------------------------------------------
+
+    /** Speichert Preise. Unbekannte Produkte kommen dabei in den Katalog, so wächst das Sortiment des Ladens. */
+    suspend fun savePrices(entries: List<PriceEntry>, chainId: String?, storeId: String?, at: Instant? = null, receiptId: String? = null) = db.withTransaction {
+        val now = now()
+        // Frisch lesen: Der angezeigte Stand hinkt kurz hinterher, und dann gäbe es Produkte doppelt.
+        val products = ProductIndex(transferDao.products().filter { it.deletedAt == null })
+        val created = mutableListOf<Product>()
+        entries.forEach { e ->
+            val item = e.itemId?.let { dao.item(it) }
+            val product = products.exact(e.name) ?: created.firstOrNull { normalize(it.name) == normalize(e.name) }
+                ?: newProduct(e.name, item?.categoryId ?: products.guess(e.name)?.categoryId).also { dao.put(it); created += it }
+            dao.put(
+                Price(
+                    newId(), chainId, storeId, product.id, e.name.trim(), e.itemId, receiptId, e.rawText?.take(120), e.amountCents,
+                    e.quantity, e.unit, at ?: now, preferences.meId.value, now,
+                ),
+            )
+        }
+    }
+
+    /** Speichert einen Kassenzettel mit seinen Preisen. false = genau dieser wurde schon eingelesen. */
+    suspend fun saveReceipt(source: ReceiptSource, chainId: String?, storeId: String?, purchasedAt: Instant, totalCents: Int?, entries: List<PriceEntry>): Boolean = db.withTransaction {
+        val at = purchasedAt.truncatedTo(ChronoUnit.MILLIS)
+        if (totalCents != null && dao.countReceipts(chainId, at, totalCents) > 0) return@withTransaction false
+        val receipt = Receipt(newId(), preferences.meId.value, chainId, storeId, at, totalCents, source, now())
+        dao.put(receipt)
+        savePrices(entries, chainId, storeId, at, receipt.id)
+        true
+    }
+
+    suspend fun setPriceDeleted(id: String, deleted: Boolean) {
+        dao.price(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
     }
 
     // --- Barcodes -------------------------------------------------------------------------------

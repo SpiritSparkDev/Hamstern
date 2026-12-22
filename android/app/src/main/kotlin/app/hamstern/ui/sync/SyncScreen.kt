@@ -217,6 +217,14 @@ fun IncomingFile(ui: Ui, incoming: MutableStateFlow<Uri?>) {
     val context = LocalContext.current
     val uri by incoming.collectAsStateWithLifecycle()
     val file = uri ?: return
+    if (remember(file) { ui.receipts.isReceipt(file) }) {
+        LaunchedEffect(file) {
+            incoming.value = null
+            ui.receipts.readFile(file)
+            ui.nav.navigate(Routes.receipt(ending = false)) { launchSingleTop = true }
+        }
+        return
+    }
     ConfirmDialog(
         "Listen übernehmen?", "Die empfangenen Listen werden mit deinen zusammengeführt. Bei Unterschieden gilt die jeweils neuere Änderung.", "Übernehmen",
         onDismiss = { incoming.value = null },

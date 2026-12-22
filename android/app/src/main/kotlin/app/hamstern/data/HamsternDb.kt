@@ -16,13 +16,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
-    version = 3,
+    version = 4,
     entities = [
         Person::class, Household::class, HouseholdMember::class,
         Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
         ShoppingList::class, Item::class, ItemChain::class, ItemRequester::class,
         Store::class, StoreZone::class, Walk::class, WalkEvent::class,
-        StoreLayout::class, LayoutZone::class,
+        StoreLayout::class, LayoutZone::class, Receipt::class, Price::class,
     ],
 )
 @TypeConverters(Converters::class)
@@ -32,7 +32,23 @@ abstract class HamsternDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): HamsternDb =
-            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+
+        /** Kassenzettel und Preise. */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE receipt (id TEXT NOT NULL PRIMARY KEY, person_id TEXT, chain_id TEXT, store_id TEXT, purchased_at INTEGER NOT NULL, " +
+                        "total_cents INTEGER, source TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE TABLE price (id TEXT NOT NULL PRIMARY KEY, chain_id TEXT, store_id TEXT, product_id TEXT, name TEXT NOT NULL, item_id TEXT, " +
+                        "receipt_id TEXT, raw_text TEXT, amount_cents INTEGER NOT NULL, quantity REAL NOT NULL, unit TEXT, observed_at INTEGER NOT NULL, " +
+                        "added_by TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER)",
+                )
+                db.execSQL("CREATE INDEX index_price_chain_id ON price (chain_id)")
+            }
+        }
 
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -56,6 +72,8 @@ interface HamsternDao {
         """
         SELECT i.name, i.product_id, i.category_id, c.chain_id FROM item i JOIN item_chain c ON c.item_id = i.id WHERE i.deleted_at IS NULL OR i.checked = 1
         UNION SELECT name, product_id, category_id, checked_chain_id AS chain_id FROM item WHERE checked_chain_id IS NOT NULL
+        UNION SELECT p.name, p.product_id, x.category_id, p.chain_id FROM price p LEFT JOIN product x ON x.id = p.product_id
+            WHERE p.chain_id IS NOT NULL AND p.deleted_at IS NULL
         """,
     )
     fun knownOffers(): Flow<List<KnownOffer>>
@@ -76,6 +94,10 @@ interface HamsternDao {
     @Query("SELECT * FROM layout_zone ORDER BY position") fun layoutZones(): Flow<List<LayoutZone>>
 
     // Einzelabfragen
+    @Query("SELECT * FROM price WHERE deleted_at IS NULL ORDER BY observed_at") fun prices(): Flow<List<Price>>
+    @Query("SELECT * FROM price WHERE id = :id") suspend fun price(id: String): Price?
+    @Query("SELECT COUNT(*) FROM receipt WHERE deleted_at IS NULL AND purchased_at = :at AND total_cents = :total AND chain_id IS :chainId")
+    suspend fun countReceipts(chainId: String?, at: java.time.Instant, total: Int): Int
     @Query("SELECT * FROM person WHERE id = :id") suspend fun person(id: String): Person?
     @Query("SELECT * FROM shopping_list WHERE id = :id") suspend fun list(id: String): ShoppingList?
     @Query("SELECT * FROM shopping_list WHERE is_inbox = 1 AND deleted_at IS NULL ORDER BY created_at, id") suspend fun inboxes(): List<ShoppingList>
@@ -107,6 +129,8 @@ interface HamsternDao {
     @Upsert suspend fun put(row: Walk)
     @Upsert suspend fun put(row: WalkEvent)
     @Upsert suspend fun put(row: StoreLayout)
+    @Upsert suspend fun put(row: Receipt)
+    @Upsert suspend fun put(row: Price)
 
     @Insert suspend fun insertChainCategories(rows: List<ChainCategory>)
     @Query("DELETE FROM chain_category WHERE chain_id = :chainId") suspend fun clearChainCategories(chainId: String)
@@ -147,6 +171,8 @@ interface TransferDao {
     @Query("SELECT * FROM store_layout") suspend fun layouts(): List<StoreLayout>
     @Query("SELECT * FROM layout_zone") suspend fun layoutZones(): List<LayoutZone>
 
+    @Query("SELECT * FROM receipt") suspend fun receipts(): List<Receipt>
+    @Query("SELECT * FROM price") suspend fun prices(): List<Price>
     @Upsert suspend fun putPersons(rows: List<Person>)
     @Upsert suspend fun putHouseholds(rows: List<Household>)
     @Upsert suspend fun putHouseholdMembers(rows: List<HouseholdMember>)
@@ -163,6 +189,8 @@ interface TransferDao {
     @Upsert suspend fun putZones(rows: List<StoreZone>)
     @Upsert suspend fun putWalks(rows: List<Walk>)
     @Upsert suspend fun putWalkEvents(rows: List<WalkEvent>)
+    @Upsert suspend fun putReceipts(rows: List<Receipt>)
+    @Upsert suspend fun putPrices(rows: List<Price>)
     @Upsert suspend fun putLayouts(rows: List<StoreLayout>)
     @Upsert suspend fun putLayoutZones(rows: List<LayoutZone>)
 }

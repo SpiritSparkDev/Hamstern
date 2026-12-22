@@ -44,7 +44,19 @@ import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.MainButton
 
-private class Destination(val name: String, val isShop: Boolean, val target: Target)
+class Destination(val name: String, val chainId: String?, val listId: String?) {
+    val isShop get() = chainId != null
+    val target get() = if (listId != null) Target.OfList(listId) else Target.OfChain(chainId!!)
+}
+
+/** Anlässe zuerst, dann die Läden in fester Reihenfolge, damit beim Verteilen kein Knopf springt. */
+fun AppData.destinations(): List<Destination> {
+    val (shops, occasions) = lists.partition { chain(it.defaultChainId) != null }
+    val listsByChain = shops.groupBy { it.defaultChainId }
+    return occasions.map { Destination(it.name, null, it.id) } + chains.flatMap { chain ->
+        listsByChain[chain.id]?.map { Destination(it.name, chain.id, it.id) } ?: listOf(Destination(chain.name, chain.id, null))
+    }
+}
 
 /** Was gerade verteilt wurde und wie es vorher war. */
 private class Done(val text: String, val before: List<Placement>)
@@ -63,13 +75,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
     val selected = open.map { it.item.id }.filter { it in picked }
     val known = open.mapNotNull { row -> data.lastList[normalize(row.item.name)]?.let { row.item.id to it } }
 
-    // Eigene Listen zuerst, dann die Läden in fester Reihenfolge, damit beim Verteilen kein Knopf springt.
-    val listsByChain = data.lists.filter { data.chain(it.defaultChainId) != null }.groupBy { it.defaultChainId }
-    val destinations = data.lists.filter { data.chain(it.defaultChainId) == null }.map { Destination(it.name, false, Target.OfList(it.id)) } +
-        data.chains.flatMap { chain ->
-            listsByChain[chain.id]?.map { Destination(it.name, true, Target.OfList(it.id)) }
-                ?: listOf(Destination(chain.name, true, Target.OfChain(chain.id)))
-        }
+    val destinations = data.destinations()
 
     // Die Rückmeldung steht im Feld selbst: Die übliche Meldung würde die Läden verdecken.
     var done by remember { mutableStateOf<Done?>(null) }
@@ -145,7 +151,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
                             Text(d.name, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected.isEmpty()) 0.4f else 1f))
                         }
                     }
-                    TextButton({ creating = true }, enabled = selected.isNotEmpty()) { Text("Eigene Liste") }
+                    TextButton({ creating = true }, enabled = selected.isNotEmpty()) { Text("Neuer Anlass") }
                 }
             }
         }

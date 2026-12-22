@@ -52,4 +52,11 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
   immer eine Liste, und der Topf wird wie jede Haushaltsliste geteilt.
 - **`item.checked_chain_id`** hält fest, bei welcher Kette etwas gekauft wurde, auch ohne Filiale. Zusammen mit
   `item_chain` ergibt sich daraus, welche Produkte es wo gibt; eine eigene Tabelle dafür ist nicht nötig.
-- `list_member` und `invite` gibt es nur auf dem Server. Kassenzettel und Preise folgen mit einer eigenen Migration.
+- **`receipt` und `price` statt `receipt`, `receipt_line` und `receipt_alias`.** Ein Preis entsteht vom Kassenzettel oder von
+  Hand und ist in beiden Fällen dieselbe Zeile; `receipt_id` ist dann gesetzt oder leer. Gespeichert werden nur Zeilen, die
+  einem Produkt zugeordnet sind. `price.raw_text` hält fest, wie das Produkt auf dem Zettel der Kette heißt, daraus ergibt
+  sich der Alias. Das Sortiment einer Kette sind alle Produkte mit einem Preis oder einem Kauf dort. Bild und Volltext des
+  Zettels werden nicht aufbewahrt.
+- **Listen für Anlässe** sind gewöhnliche Listen ohne `default_chain_id`. Wo ein Artikel daraus gekauft wird, steht in
+  `item_chain`.
+- `list_member` und `invite` gibt es nur auf dem Server.

@@ -147,9 +147,14 @@ fun AssignSheet(data: AppData, ean: String, onDismiss: () -> Unit, onAssign: (Pr
 
 private val EAN_FORMATS = setOf(BarcodeReader.Format.EAN_13, BarcodeReader.Format.EAN_8, BarcodeReader.Format.UPC_A, BarcodeReader.Format.UPC_E)
 
-/** Kamerabild mit Code-Erkennung, fragt selbst nach der Berechtigung. */
+/** Kamerabild mit Code-Erkennung. */
 @Composable
-fun BoxScope.Scanner(hint: String, formats: Set<BarcodeReader.Format>, paused: Boolean, onFound: (String) -> Unit) {
+fun BoxScope.Scanner(hint: String, formats: Set<BarcodeReader.Format>, paused: Boolean, onFound: (String) -> Unit) =
+    WithCamera(hint) { CameraScanner(formats, paused, onFound) }
+
+/** Fragt nach der Kamera und zeigt [content] erst, wenn sie freigegeben ist. */
+@Composable
+fun BoxScope.WithCamera(hint: String, content: @Composable () -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var asked by rememberSaveable { mutableStateOf(false) }
@@ -157,14 +162,14 @@ fun BoxScope.Scanner(hint: String, formats: Set<BarcodeReader.Format>, paused: B
     LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
 
     if (granted) {
-        CameraScanner(formats, paused, onFound)
+        content()
         Text(
             hint, Modifier.align(Alignment.TopCenter).padding(16.dp),
             color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium,
         )
     } else if (asked) {
         Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            EmptyState(R.drawable.ic_barcode, "Kamera nicht freigegeben", "Zum Scannen braucht Hamstern die Kamera. Das Bild bleibt auf dem Handy.")
+            EmptyState(R.drawable.ic_camera, "Kamera nicht freigegeben", "Dafür braucht Hamstern die Kamera. Das Bild bleibt auf dem Handy.")
             MainButton("Einstellungen öffnen", {
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
             })

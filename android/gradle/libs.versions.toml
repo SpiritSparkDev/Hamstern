@@ -11,6 +11,8 @@ room = "2.8.5"
 camera = "1.7.0"
 zxing = "3.2.2"
 qrcodegen = "1.8.0"
+pdfbox = "2.0.27.0"
+tesseract = "4.9.0"
 serialization = "1.13.0"
 coroutines = "1.11.0"
 robolectric = "4.18.1"
@@ -36,6 +38,8 @@ camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cam
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
 qrcodegen = { module = "io.nayuki:qrcodegen", version.ref = "qrcodegen" }
+pdfbox = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfbox" }
+tesseract = { module = "cz.adaptech.tesseract4android:tesseract4android", version.ref = "tesseract" }
 zxing-cpp = { module = "io.github.zxing-cpp:android", version.ref = "zxing" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Hamstern</string>
+    <string name="share_receipt">Kassenzettel einlesen</string>
 </resources>

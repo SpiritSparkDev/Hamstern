@@ -1,4 +1,4 @@
--- Hamstern: Personen, Haushalte, Katalog, Listen, Läden und Laufwege.
+-- Hamstern: Personen, Haushalte, Katalog, Listen, Läden, Laufwege, Kassenzettel und Preise.
 --
 -- Diese Datei ist als Flyway-Migration V2 für den Server gedacht (V1 legt app_user und refresh_token an).
 -- Die Android-App führt dieselben Tabellen mit denselben Spalten lokal in SQLite; ihr JSON-Export
@@ -241,3 +241,39 @@ CREATE TABLE invite (
     revoked_at   TIMESTAMPTZ,
     CHECK ((household_id IS NULL) <> (list_id IS NULL))
 );
+
+-- Ein eingelesener Kassenzettel. Das Bild wird nicht aufbewahrt.
+CREATE TABLE receipt (
+    id           UUID PRIMARY KEY,
+    person_id    UUID REFERENCES person (id),
+    chain_id     UUID REFERENCES chain (id),
+    store_id     UUID REFERENCES store (id),
+    purchased_at TIMESTAMPTZ NOT NULL,
+    total_cents  INTEGER,
+    source       VARCHAR(10) NOT NULL CHECK (source IN ('pdf', 'photo')),
+    updated_at   TIMESTAMPTZ NOT NULL,
+    deleted_at   TIMESTAMPTZ
+);
+
+-- Was etwas zu einem Zeitpunkt gekostet hat, vom Kassenzettel (receipt_id) oder von Hand eingegeben.
+-- Alle Zeilen einer Kette sind zusammen ihr Sortiment mit Preisverlauf.
+-- amount_cents gilt für die ganze quantity, unit leer = Stück.
+-- raw_text: So heißt das Produkt auf dem Kassenzettel dieser Kette. Daran wird es beim nächsten Mal erkannt.
+CREATE TABLE price (
+    id           UUID PRIMARY KEY,
+    chain_id     UUID REFERENCES chain (id),
+    store_id     UUID REFERENCES store (id),
+    product_id   UUID REFERENCES product (id),
+    name         VARCHAR(120)   NOT NULL,
+    item_id      UUID REFERENCES item (id) ON DELETE SET NULL,
+    receipt_id   UUID REFERENCES receipt (id) ON DELETE CASCADE,
+    raw_text     VARCHAR(120),
+    amount_cents INTEGER        NOT NULL CHECK (amount_cents > 0),
+    quantity     NUMERIC(10, 3) NOT NULL CHECK (quantity > 0),
+    unit         VARCHAR(20),
+    observed_at  TIMESTAMPTZ    NOT NULL,
+    added_by     UUID REFERENCES person (id),
+    updated_at   TIMESTAMPTZ    NOT NULL,
+    deleted_at   TIMESTAMPTZ
+);
+CREATE INDEX price_chain_product_idx ON price (chain_id, product_id, observed_at DESC);

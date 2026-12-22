@@ -42,11 +42,16 @@ import app.hamstern.ui.components.ItemRow
 import app.hamstern.ui.components.NameDialog
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.SectionTitle
+import java.time.Duration
+import java.time.Instant
 
 @Composable
 fun HomeScreen(ui: Ui, data: AppData) {
     var creating by rememberSaveable { mutableStateOf(false) }
-    val (shops, own) = data.lists.partition { data.chain(it.defaultChainId) != null }
+    var moving by rememberSaveable { mutableStateOf<String?>(null) }
+    val (shops, occasions) = data.lists.partition { data.chain(it.defaultChainId) != null }
+    val bought = data.items.filter { it.item.checked && it.item.listId == data.inbox?.id && it.item.checkedAt?.isAfter(Instant.now().minus(Duration.ofDays(1))) == true }
+        .sortedByDescending { it.item.checkedAt }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         LazyColumn(
@@ -74,7 +79,7 @@ fun HomeScreen(ui: Ui, data: AppData) {
                     Panel {
                         data.undistributed.forEach { row ->
                             key(row.item.id) {
-                                ItemRow(row, data, { ui.check(row.item.id, row.item.name, it) }, { ui.nav.navigate(Routes.item(row.item.id)) })
+                                ItemRow(row, data, { ui.check(row.item.id, row.item.name, it) }, { ui.nav.navigate(Routes.item(row.item.id)) }, onMove = { moving = row.item.id })
                             }
                         }
                     }
@@ -84,21 +89,36 @@ fun HomeScreen(ui: Ui, data: AppData) {
                 item { SectionTitle("Deine Läden", Modifier.padding(top = 10.dp)) }
                 items(shops, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
             }
-            if (own.isNotEmpty()) {
-                item { SectionTitle("Eigene Listen", Modifier.padding(top = 10.dp)) }
-                items(own, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
-            }
             item {
-                // Bewusst unauffällig: Für den Alltag reichen die Läden.
-                TextButton({ creating = true }) {
-                    Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
-                    Text("Eigene Liste, etwa für eine Party", Modifier.padding(start = 6.dp))
+                SectionTitle("Für Anlässe", Modifier.padding(top = 10.dp)) {
+                    TextButton({ creating = true }) {
+                        Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
+                        Text("Neue Liste", Modifier.padding(start = 6.dp))
+                    }
+                }
+                if (occasions.isEmpty()) {
+                    Text(
+                        "Geburtstag, Grillabend, Urlaub: Sammle auf einer eigenen Liste alles, was du dafür brauchst. So bleibt es vom normalen Einkauf getrennt.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(occasions, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
+            if (bought.isNotEmpty()) {
+                item {
+                    SectionTitle("Eingekauft", Modifier.padding(top = 10.dp))
+                    Panel {
+                        bought.forEach { row ->
+                            key(row.item.id) { ItemRow(row, data, { ui.run { setChecked(row.item.id, it) } }, { ui.run { setChecked(row.item.id, false) } }) }
+                        }
+                    }
                 }
             }
         }
         data.inbox?.let { QuickAdd(ui, data, it.id, "Was brauchst du?", withScan = true) }
     }
 
+    moving?.let { MoveSheet(ui, data, it) { moving = null } }
     if (creating) {
         ListDialog(ui, null, { creating = false }) { id -> ui.nav.navigate(Routes.list(id)) }
     }
@@ -106,7 +126,8 @@ fun HomeScreen(ui: Ui, data: AppData) {
 
 @Composable
 private fun ListCard(list: ShoppingList, data: AppData, onClick: () -> Unit) {
-    val open = data.openItems.filter { it.item.listId == list.id }
+    val open = data.itemsFor(list).filter { !it.item.checked }
+    val costs = data.costs(open, list.defaultChainId)
     Panel(onClick = onClick) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
@@ -124,6 +145,7 @@ private fun ListCard(list: ShoppingList, data: AppData, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                costs.text?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
             }
             if (open.isNotEmpty()) Text("${open.size}", style = MaterialTheme.typography.headlineSmall)
             else Ic(R.drawable.ic_circle_check, null, tint = MaterialTheme.colorScheme.tertiary)
@@ -136,7 +158,7 @@ fun ListDialog(ui: Ui, list: ShoppingList?, onDismiss: () -> Unit, onSaved: (Str
     val chainId = list?.defaultChainId
     var private by rememberSaveable { mutableStateOf(list?.visibility == Visibility.PRIVATE) }
     NameDialog(
-        title = if (list == null) "Eigene Liste" else "Liste bearbeiten",
+        title = if (list == null) "Neue Liste für einen Anlass" else "Liste bearbeiten",
         label = "Name",
         initial = list?.name.orEmpty(),
         confirm = if (list == null) "Anlegen" else "Speichern",

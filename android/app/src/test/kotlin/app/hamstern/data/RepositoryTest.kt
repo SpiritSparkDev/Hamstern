@@ -173,10 +173,36 @@ class RepositoryTest {
         data = repo.state { it.undistributed.size == 1 }
         assertEquals(emptySet<String>(), data.undistributed.single().chainIds)
 
-        // Von einer Laden-Liste auf eine neutrale: der Laden fällt weg.
+        // Für einen Anlass bleibt der Laden gemerkt, und der Artikel erscheint an beiden Stellen.
         repo.distribute(listOf(bread), Target.OfList(wocheneinkauf))
         data = repo.state { d -> d.items.any { it.item.listId == wocheneinkauf } }
-        assertEquals(emptySet<String>(), data.items.single { it.item.id == bread }.chainIds)
+        assertEquals(setOf(rewe), data.items.single { it.item.id == bread }.chainIds)
+        assertEquals(listOf(bread), data.itemsFor(data.lists.single { it.id == wocheneinkauf }).map { it.item.id })
+        assertEquals(listOf(bread), data.itemsFor(data.lists.single { it.id == reweList.id }).map { it.item.id })
+
+        // Anderer Laden: Der Artikel bleibt beim Anlass.
+        val lidl = Catalog.chainId("Lidl")
+        repo.assignShop(listOf(bread), lidl)
+        data = repo.state { d -> d.lists.any { it.defaultChainId == lidl } && d.items.any { it.chainIds == setOf(lidl) } }
+        assertEquals(wocheneinkauf, data.items.single { it.item.id == bread }.item.listId)
+        repo.leaveOccasion(bread)
+        data = repo.state { d -> d.items.none { it.item.listId == wocheneinkauf } }
+        assertEquals("Lidl", data.lists.single { l -> l.id == data.items.single { it.item.id == bread }.item.listId }.name)
+    }
+
+    @Test fun `Kassenzettel füllt Sortiment und Preise, aber nur einmal`() = runBlocking {
+        newList()
+        val rewe = Catalog.chainId("Rewe")
+        val at = java.time.Instant.parse("2026-12-22T13:35:00Z")
+        val entries = listOf(PriceEntry("Hafermilch", 190, 2.0, rawText = "HAFERDR."), PriceEntry("Zimtsterne", 249, rawText = "ZIMTST."))
+        assertTrue(repo.saveReceipt(ReceiptSource.PHOTO, rewe, null, at, 439, entries))
+        assertFalse(repo.saveReceipt(ReceiptSource.PDF, rewe, null, at, 439, entries))
+        val data = repo.state { it.prices.ofChain(rewe).size == 2 && it.products.exact("Zimtsterne") != null }
+        assertEquals("Hafermilch", data.prices.aliases(rewe).getValue("haferdr").name)
+        val inbox = data.inbox!!.id
+        repo.quickAdd(inbox, "Hafermilch")
+        val open = repo.state { it.openItems.size == 1 }
+        assertEquals(95, open.costs(open.openItems, rewe).cents)
     }
 
     @Test fun `zwei Töpfe werden beim Einspielen zusammengelegt`() = runBlocking {
@@ -248,6 +274,8 @@ class RepositoryTest {
         val bread = (other.quickAdd(other.state { it.inbox != null && it.products.exact("Brot") != null }.inbox!!.id, "Brot") as AddResult.Added).itemId
         other.distribute(listOf(bread), rewe)
 
+        repo.savePrices(listOf(PriceEntry("Verlobungsring", 99900, itemId = ring)), null, null)
+        repo.savePrices(listOf(PriceEntry("Milch", 109, itemId = milk)), Catalog.chainId("Rewe"), null)
         assertFalse(repo.exportShared().contains("verlobung", ignoreCase = true) || repo.exportShared().contains("Geschenke"))
         repeat(3) {
             val (a, b) = repo.exportShared() to other.exportShared()
@@ -300,6 +328,7 @@ class RepositoryTest {
         repo.enterZone(repo.createZone(store, "Aktionsgang", null))
         repo.finishShopping()
         val zones = repo.state { it.layout(store).walkCount == 1 }.layout(store).zones
+        repo.saveReceipt(ReceiptSource.PDF, Catalog.chainId("Lidl"), store, java.time.Instant.parse("2026-12-22T13:35:12.345Z"), 159, listOf(PriceEntry("Milch", 159, 1.5, "l", milk, "VOLLMILCH")))
         repo.addStopover(store, "Flaschenautomat", null, zones.reversed())
     }
 
@@ -307,6 +336,6 @@ class RepositoryTest {
 
     private fun Tables.sets() = listOf(
         person, household, householdMember, category, chain, chainCategory, product, barcode, store, storeZone,
-        shoppingList, item, itemChain, itemRequester, walk, walkEvent, storeLayout, layoutZone,
+        shoppingList, item, itemChain, itemRequester, walk, walkEvent, storeLayout, layoutZone, receipt, price,
     ).map { it.toSet() }
 }
