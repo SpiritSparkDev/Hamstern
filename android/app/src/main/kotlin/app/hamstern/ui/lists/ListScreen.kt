@@ -43,6 +43,7 @@ import app.hamstern.R
 import app.hamstern.data.AddResult
 import app.hamstern.data.AppData
 import app.hamstern.data.Product
+import app.hamstern.domain.formatNumber
 import app.hamstern.domain.normalize
 import app.hamstern.domain.parseEntry
 import app.hamstern.domain.sectionsByCategory
@@ -75,7 +76,7 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
     }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-        HamsternTopBar(list.name, ui::back, data.chain(list.defaultChainId)?.let { "Für ${it.name}" }) {
+        HamsternTopBar(list.name, ui::back, data.chain(list.defaultChainId)?.takeIf { it.name != list.name }?.let { "Für ${it.name}" }) {
             IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") }
             Box {
                 IconButton({ menu = true }) { Ic(R.drawable.ic_dots_vertical, "Mehr") }
@@ -109,13 +110,13 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
                 }
             }
         }
-        QuickAdd(ui, data, listId)
+        QuickAdd(ui, data, listId, "Was fehlt?")
     }
 
     if (editing) ListDialog(ui, data, list, { editing = false })
 }
 
-private fun Ui.check(id: String, name: String, checked: Boolean) {
+fun Ui.check(id: String, name: String, checked: Boolean) {
     run { setChecked(id, checked) }
     if (checked) message("$name abgehakt", "Rückgängig") { setChecked(id, false) }
 }
@@ -131,23 +132,28 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun QuickAdd(ui: Ui, data: AppData, listId: String) {
+fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withScan: Boolean = false) {
     var text by rememberSaveable { mutableStateOf("") }
     val parsed = remember(text) { parseEntry(text) }
     val suggestions = remember(text, data) { data.products.search(parsed.name, limit = 4) }
 
-    fun report(result: AddResult?) {
-        if (result is AddResult.AlreadyOnList) ui.message("${result.name} steht schon auf der Liste")
+    fun report(result: AddResult?, entry: String) {
+        when (result) {
+            is AddResult.AlreadyOnList -> ui.message("${result.name} steht schon auf der Liste")
+            is AddResult.OnOtherList -> ui.message("${result.name} steht schon auf „${result.listName}“", "Trotzdem") { quickAdd(listId, entry, evenIfElsewhere = true) }
+            else -> Unit
+        }
     }
     fun submit() {
         val entry = text
         if (entry.isBlank()) return
         text = ""
-        ui.run { report(quickAdd(listId, entry)) }
+        ui.run { report(quickAdd(listId, entry), entry) }
     }
     fun pick(product: Product) {
+        val entry = listOfNotNull(parsed.quantity?.let { formatNumber(it) + (parsed.unit?.let { u -> " $u" } ?: "x") }, product.name).joinToString(" ")
         text = ""
-        ui.run { report(addProduct(listId, product, parsed.quantity, parsed.unit)) }
+        ui.run { report(elsewhere(listId, product.name) ?: addProduct(listId, product, parsed.quantity, parsed.unit), entry) }
     }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
@@ -166,9 +172,12 @@ private fun QuickAdd(ui: Ui, data: AppData, listId: String) {
             Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 OutlinedTextField(
                     text, { text = it.take(120) }, Modifier.weight(1f),
-                    placeholder = { Text("Was fehlt?") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+                    placeholder = { Text(placeholder) }, singleLine = true, shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
+                    trailingIcon = if (!withScan) null else {
+                        { IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") } }
+                    },
                 )
                 FilledIconButton({ submit() }, Modifier.heightIn(min = 52.dp), enabled = text.isNotBlank(), shape = MaterialTheme.shapes.medium) {
                     Ic(R.drawable.ic_plus, "Hinzufügen")

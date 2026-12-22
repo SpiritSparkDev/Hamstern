@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.ItemDraft
+import app.hamstern.data.moveChains
 import app.hamstern.domain.UNIT_CHOICES
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.parseQuantity
@@ -67,6 +68,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     var chainIds by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.chainIds) }
     var only by rememberSaveable { mutableStateOf(item.onlyAtChain) }
     var requesters by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.requesterIds) }
+    var listId by rememberSaveable { mutableStateOf(item.listId) }
     var picking by rememberSaveable { mutableStateOf(false) }
 
     val quantityValid = quantity.isBlank() || parseQuantity(quantity) != null
@@ -104,6 +106,19 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                         Text(parents.ifEmpty { "Antippen, um eine zu wählen" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Ic(R.drawable.ic_chevron_right, null)
+                }
+            }
+
+            Column {
+                Text("Liste", style = MaterialTheme.typography.titleMedium)
+                val lists = listOfNotNull(data.inbox) + data.lists
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lists.forEach { l ->
+                        ToggleChip(l.name, l.id == listId, {
+                            chainIds = moveChains(chainIds, lists.firstOrNull { it.id == listId }, l)
+                            listId = l.id
+                        })
+                    }
                 }
             }
 
@@ -146,7 +161,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
             }
         }
         MainButton("Speichern", {
-            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, chainIds, only, requesters)
+            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, chainIds, only, requesters, listId)
             ui.run { updateItem(itemId, draft) }
             ui.back()
         }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid)

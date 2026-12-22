@@ -115,12 +115,14 @@ CREATE TABLE store_zone (
 );
 CREATE INDEX store_zone_store_idx ON store_zone (store_id);
 
+-- is_inbox: der gemeinsame Topf für Artikel, die noch auf keine Liste verteilt sind. Einer pro Haushalt.
 -- default_chain_id: neue Artikel dieser Liste werden gleich für diese Kette notiert.
 CREATE TABLE shopping_list (
     id               UUID PRIMARY KEY,
     name             VARCHAR(80) NOT NULL,
     owner_id         UUID REFERENCES person (id),
     visibility       VARCHAR(10) NOT NULL CHECK (visibility IN ('household', 'private', 'invite')),
+    is_inbox         BOOLEAN     NOT NULL DEFAULT FALSE,
     household_id     UUID REFERENCES household (id),
     default_chain_id UUID REFERENCES chain (id),
     created_at       TIMESTAMPTZ NOT NULL,

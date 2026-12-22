@@ -11,10 +11,12 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
-    version = 1,
+    version = 2,
     entities = [
         Person::class, Household::class, HouseholdMember::class,
         Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
@@ -30,7 +32,13 @@ abstract class HamsternDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): HamsternDb =
-            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").build()
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2).build()
+
+        /** Topf für noch nicht verteilte Artikel. */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) =
+                db.execSQL("ALTER TABLE shopping_list ADD COLUMN is_inbox INTEGER NOT NULL DEFAULT 0")
+        }
     }
 }
 
@@ -54,6 +62,11 @@ interface HamsternDao {
     // Einzelabfragen
     @Query("SELECT * FROM person WHERE id = :id") suspend fun person(id: String): Person?
     @Query("SELECT * FROM shopping_list WHERE id = :id") suspend fun list(id: String): ShoppingList?
+    @Query("SELECT * FROM shopping_list WHERE is_inbox = 1 AND deleted_at IS NULL ORDER BY created_at, id") suspend fun inboxes(): List<ShoppingList>
+    @Query("SELECT * FROM item WHERE list_id = :listId") suspend fun itemsOn(listId: String): List<Item>
+    @Query("SELECT * FROM shopping_list WHERE default_chain_id = :chainId AND visibility = 'household' AND deleted_at IS NULL ORDER BY created_at LIMIT 1")
+    suspend fun listForChain(chainId: String): ShoppingList?
+    @Query("SELECT chain_id FROM item_chain WHERE item_id = :itemId") suspend fun chainsOf(itemId: String): List<String>
     @Query("SELECT * FROM item WHERE id = :id") suspend fun item(id: String): Item?
     @Query("SELECT * FROM item WHERE list_id = :listId AND deleted_at IS NULL") suspend fun itemsOf(listId: String): List<Item>
     @Query("SELECT * FROM store WHERE id = :id") suspend fun store(id: String): Store?

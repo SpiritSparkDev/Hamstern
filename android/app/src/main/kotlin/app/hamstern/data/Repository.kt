@@ -26,6 +26,9 @@ class AppData(
     val tree: CategoryTree,
     val chains: List<ChainWithCategories>,
     val products: ProductIndex,
+    /** Topf für noch nicht verteilte Artikel. */
+    val inbox: ShoppingList?,
+    /** Alle Listen außer dem Topf. */
     val lists: List<ShoppingList>,
     val items: List<ItemWithRefs>,
     val stores: List<Store>,
@@ -33,6 +36,16 @@ class AppData(
 ) {
     val me: Person? = persons.firstOrNull { it.id == meId }
     val openItems: List<ItemWithRefs> = items.filter { !it.item.checked }
+
+    /** Offene Artikel im Topf, neueste zuerst. */
+    val undistributed: List<ItemWithRefs> = openItems.filter { it.item.listId == inbox?.id }.asReversed()
+
+    /** Auf welcher Liste ein Artikel dieses Namens zuletzt stand. */
+    val lastList: Map<String, ShoppingList> by lazy {
+        val byId = lists.associateBy { it.id }
+        // items ist nach Anlage sortiert, der letzte Eintrag gewinnt.
+        items.mapNotNull { row -> byId[row.item.listId]?.let { normalize(row.item.name) to it } }.toMap()
+    }
 
     fun person(id: String?) = persons.firstOrNull { it.id == id }
     fun chain(id: String?) = chains.firstOrNull { it.id == id }
@@ -72,11 +85,29 @@ data class ItemDraft(
     val chainIds: Set<String> = emptySet(),
     val onlyAtChain: Boolean = false,
     val requesterIds: Set<String> = emptySet(),
+    /** Neue Liste, leer = bleibt, wo er ist. */
+    val listId: String? = null,
 )
+
+/** Ziel beim Verteilen: ein Laden (seine Liste entsteht bei Bedarf) oder eine bestimmte Liste. */
+sealed interface Target {
+    data class OfChain(val chainId: String) : Target
+    data class OfList(val listId: String) : Target
+}
+
+/** Wo ein Artikel vor dem Verteilen stand, für "Rückgängig". */
+data class Placement(val itemId: String, val listId: String, val chainIds: List<String>)
+
+/** Ketten eines Artikels nach dem Wechsel von einer Liste auf eine andere. */
+fun moveChains(chainIds: Set<String>, from: ShoppingList?, to: ShoppingList?): Set<String> =
+    chainIds - setOfNotNull(from?.defaultChainId) + setOfNotNull(to?.defaultChainId)
 
 sealed interface AddResult {
     data class Added(val itemId: String, val name: String) : AddResult
     data class AlreadyOnList(val itemId: String, val name: String) : AddResult
+
+    /** Beim Eintippen in den Topf: steht schon offen auf einer anderen Liste. */
+    data class OnOtherList(val name: String, val listName: String) : AddResult
 }
 
 class Repository(private val db: HamsternDb, val preferences: Preferences, scope: CoroutineScope) {
@@ -96,7 +127,8 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
             tree = b.tree,
             chains = b.chains,
             products = ProductIndex(b.products, items.groupingBy { normalize(it.item.name) }.eachCount()),
-            lists = lists,
+            inbox = lists.firstOrNull { it.isInbox },
+            lists = lists.filter { !it.isInbox },
             items = items.filter { it.item.listId in listIds },
             stores = stores,
             layoutInput = layout,
@@ -118,10 +150,26 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         Catalog.chains.forEach { (chain, categories) ->
             if (dao.seedChain(chain) != -1L) dao.insertChainCategories(categories)
         }
+        ensureInbox()
         // Aufnahmen ohne laufenden Einkauf (etwa aus einer Sicherung) können nicht fortgesetzt werden.
         dao.openWalks().filter { it.id != preferences.session.value?.walkId }.forEach {
             dao.put(it.copy(deletedAt = now(), updatedAt = now()))
         }
+    }
+
+    private suspend fun ensureInbox() {
+        val household = dao.household() ?: return
+        val now = now()
+        val inboxes = dao.inboxes()
+        if (inboxes.isNotEmpty()) {
+            // Eine eingespielte Sicherung kann einen zweiten Topf mitbringen: in den ältesten zusammenlegen.
+            inboxes.drop(1).forEach { extra ->
+                dao.itemsOn(extra.id).forEach { dao.put(it.copy(listId = inboxes.first().id, updatedAt = now)) }
+                dao.put(extra.copy(deletedAt = now, updatedAt = now))
+            }
+            return
+        }
+        dao.put(ShoppingList(newId(), "Noch zu verteilen", household.createdBy, Visibility.HOUSEHOLD, true, household.id, null, now, now))
     }
 
     // --- Personen -------------------------------------------------------------------------------
@@ -134,6 +182,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
             val household = Household(newId(), "Mein Haushalt", id, now)
             dao.put(household)
             dao.put(HouseholdMember(household.id, id, "admin", now))
+            ensureInbox()
         }
         preferences.setMe(id)
     }
@@ -161,7 +210,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         val visibility = if (private) Visibility.PRIVATE else Visibility.HOUSEHOLD
         val old = id?.let { dao.list(it) }
         val list = old?.copy(name = name.trim(), defaultChainId = defaultChainId, visibility = visibility, householdId = household, updatedAt = now)
-            ?: ShoppingList(newId(), name.trim(), preferences.meId.value, visibility, household, defaultChainId, now, now)
+            ?: ShoppingList(newId(), name.trim(), preferences.meId.value, visibility, householdId = household, defaultChainId = defaultChainId, createdAt = now, updatedAt = now)
         dao.put(list)
         list.id
     }
@@ -173,15 +222,55 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
     // --- Artikel --------------------------------------------------------------------------------
 
     /** Schnelleingabe: "2x Hafermilch". Menge, Kategorie und Kette werden soweit möglich ergänzt. */
-    suspend fun quickAdd(listId: String, text: String): AddResult? {
+    suspend fun quickAdd(listId: String, text: String, evenIfElsewhere: Boolean = false): AddResult? {
         val parsed = parseEntry(text)
         if (parsed.name.isBlank()) return null
+        if (!evenIfElsewhere) elsewhere(listId, parsed.name)?.let { return it }
         val guess = data.value?.products?.guess(parsed.name)
         return add(listId, parsed.name.replaceFirstChar { it.uppercase() }, guess, parsed.quantity, parsed.unit)
     }
 
     suspend fun addProduct(listId: String, product: Product, quantity: Double? = null, unit: String? = null): AddResult =
         add(listId, product.name, product, quantity, unit)
+
+    /** Nur beim Topf: Wer "Milch" eintippt, soll erfahren, dass sie schon auf der Rewe-Liste steht. */
+    fun elsewhere(listId: String, name: String): AddResult.OnOtherList? {
+        val data = data.value ?: return null
+        if (listId != data.inbox?.id) return null
+        val key = normalize(name)
+        val row = data.openItems.firstOrNull { it.item.listId != listId && normalize(it.item.name) == key } ?: return null
+        val list = data.lists.firstOrNull { it.id == row.item.listId } ?: return null
+        return AddResult.OnOtherList(row.item.name, list.name)
+    }
+
+    /** Verteilt Artikel auf einen Laden oder eine Liste. Gibt zurück, wo sie vorher standen. */
+    suspend fun distribute(itemIds: Collection<String>, target: Target): List<Placement> = db.withTransaction {
+        val list = when (target) {
+            is Target.OfList -> dao.list(target.listId)
+            is Target.OfChain -> dao.listForChain(target.chainId)
+                ?: dao.chain(target.chainId)?.let { dao.list(saveList(null, it.name, it.id, private = false)) }
+        } ?: return@withTransaction emptyList()
+        itemIds.mapNotNull { move(it, list) }
+    }
+
+    /** Die Kette der alten Liste fällt weg, die der neuen kommt dazu. Selbst gewählte Ketten bleiben. */
+    private suspend fun move(itemId: String, list: ShoppingList): Placement? {
+        val item = dao.item(itemId) ?: return null
+        val chains = dao.chainsOf(itemId)
+        val moved = moveChains(chains.toSet(), dao.list(item.listId), list)
+        place(item, list.id, moved)
+        return Placement(itemId, item.listId, chains)
+    }
+
+    private suspend fun place(item: Item, listId: String, chainIds: Collection<String>) {
+        dao.put(item.copy(listId = listId, onlyAtChain = item.onlyAtChain && chainIds.isNotEmpty(), updatedAt = now()))
+        dao.clearItemChains(item.id)
+        dao.insertItemChains(chainIds.map { ItemChain(item.id, it) })
+    }
+
+    suspend fun undoDistribute(placements: List<Placement>) = db.withTransaction {
+        placements.forEach { p -> dao.item(p.itemId)?.let { place(it, p.listId, p.chainIds) } }
+    }
 
     private suspend fun add(listId: String, name: String, product: Product?, quantity: Double?, unit: String?): AddResult = db.withTransaction {
         val key = normalize(name)
@@ -216,6 +305,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         dao.put(
             old.copy(
                 name = name,
+                listId = draft.listId ?: old.listId,
                 productId = product?.id,
                 quantity = draft.quantity,
                 unit = draft.unit,

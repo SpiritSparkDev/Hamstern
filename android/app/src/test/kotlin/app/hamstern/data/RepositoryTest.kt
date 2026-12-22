@@ -146,6 +146,73 @@ class RepositoryTest {
         assertTrue(other.state { it.items.singleOrNull()?.item?.checked == true }.items.single().item.checked)
     }
 
+    @Test fun `aus dem Topf auf Läden verteilen, rückgängig und Merken`() = runBlocking {
+        val wocheneinkauf = newList()
+        val inbox = repo.state { it.inbox != null }.inbox!!.id
+        val milk = (repo.quickAdd(inbox, "2x Milch") as AddResult.Added).itemId
+        val bread = (repo.quickAdd(inbox, "Brot") as AddResult.Added).itemId
+        assertEquals(2, repo.state { it.undistributed.size == 2 }.undistributed.size)
+
+        // Die Liste für Rewe entsteht beim ersten Verteilen, danach wird sie wiederverwendet.
+        val rewe = Catalog.chainId("Rewe")
+        val before = repo.distribute(listOf(milk), Target.OfChain(rewe))
+        repo.distribute(listOf(bread), Target.OfChain(rewe))
+        var data = repo.state { it.undistributed.isEmpty() && it.lists.size == 2 }
+        val reweList = data.lists.single { it.defaultChainId == rewe }
+        assertEquals("Rewe", reweList.name)
+        assertTrue(data.items.all { it.item.listId == reweList.id && it.chainIds == setOf(rewe) })
+        assertEquals(2.0, data.items.single { it.item.id == milk }.item.quantity)
+        assertEquals(reweList.id, data.lastList["milch"]?.id)
+
+        // Steht schon woanders: nachfragen statt doppelt eintragen.
+        assertEquals(AddResult.OnOtherList("Milch", "Rewe"), repo.quickAdd(inbox, "Milch"))
+
+        repo.undoDistribute(before)
+        data = repo.state { it.undistributed.size == 1 }
+        assertEquals(emptySet<String>(), data.undistributed.single().chainIds)
+
+        // Von einer Laden-Liste auf eine neutrale: der Laden fällt weg.
+        repo.distribute(listOf(bread), Target.OfList(wocheneinkauf))
+        data = repo.state { d -> d.items.any { it.item.listId == wocheneinkauf } }
+        assertEquals(emptySet<String>(), data.items.single { it.item.id == bread }.chainIds)
+    }
+
+    @Test fun `zwei Töpfe werden beim Einspielen zusammengelegt`() = runBlocking {
+        newList()
+        repo.quickAdd(repo.state { it.inbox != null }.inbox!!.id, "Milch")
+        val json = repo.export()
+        val other = device()
+        other.prepare()
+        other.createMe("Mia")
+        other.quickAdd(other.state { it.inbox != null && it.products.exact("Brot") != null }.inbox!!.id, "Brot")
+        other.import(json)
+        val data = other.state { it.undistributed.size == 2 }
+        assertEquals(setOf("Milch", "Brot"), data.undistributed.map { it.item.name }.toSet())
+        assertTrue(data.lists.none { it.isInbox })
+    }
+
+    @Test fun `Daten aus Version 1 überstehen das Update`() = runBlocking {
+        val schema = org.json.JSONObject(File("schemas/app.hamstern.data.HamsternDb/1.json").readText()).getJSONObject("database")
+        val file = context.getDatabasePath("hamstern.db").apply { parentFile!!.mkdirs(); delete() }
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+            val entities = schema.getJSONArray("entities")
+            for (n in 0 until entities.length()) {
+                val entity = entities.getJSONObject(n)
+                fun create(sql: String) = old.execSQL(sql.replace("\${TABLE_NAME}", entity.getString("tableName")))
+                create(entity.getString("createSql"))
+                entity.optJSONArray("indices")?.let { for (i in 0 until it.length()) create(it.getJSONObject(i).getString("createSql")) }
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (n in 0 until setup.length()) old.execSQL(setup.getString(n))
+            old.execSQL("INSERT INTO shopping_list (id, name, visibility, created_at, updated_at) VALUES ('l1', 'Alt', 'private', 1, 1)")
+            old.version = 1
+        }
+        val db = HamsternDb.open(context).also(databases::add)
+        val list = db.dao().list("l1")!!
+        assertEquals("Alt", list.name)
+        assertFalse(list.isInbox)
+    }
+
     @Test fun `fremde Dateien werden abgelehnt`() = runBlocking {
         listOf("kein json", "{}", """{"format":"etwas","exported_at":"2026-01-01T00:00:00Z","me_id":null,"tables":{}}""").forEach {
             assertThrows(ImportException::class.java) { runBlocking { repo.import(it) } }

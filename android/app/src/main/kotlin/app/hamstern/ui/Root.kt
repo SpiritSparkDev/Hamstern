@@ -2,9 +2,14 @@ package app.hamstern.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -17,7 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -28,6 +35,7 @@ import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.Repository
 import app.hamstern.ui.components.Ic
+import app.hamstern.ui.lists.DistributeScreen
 import app.hamstern.ui.lists.HomeScreen
 import app.hamstern.ui.lists.ItemScreen
 import app.hamstern.ui.lists.ListScreen
@@ -65,6 +73,7 @@ object Routes {
     const val STORES = "stores"
     const val SETTINGS = "settings"
     const val LICENSES = "licenses"
+    const val DISTRIBUTE = "distribute"
     const val SHOP_START = "shop-start"
     const val SHOP = "shop"
     fun list(id: String) = "list/$id"
@@ -103,44 +112,50 @@ fun HamsternRoot(repo: Repository, scope: CoroutineScope) {
 private fun Main(ui: Ui, data: AppData) {
     val nav = ui.nav
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    Scaffold(
-        bottomBar = {
-            if (TABS.any { it.route == route }) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    TABS.forEach { tab ->
-                        NavigationBarItem(
-                            selected = route == tab.route,
-                            onClick = {
-                                nav.navigate(tab.route) {
-                                    popUpTo(Routes.HOME) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Ic(tab.icon, null) },
-                            label = { Text(tab.label) },
-                        )
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            bottomBar = {
+                if (TABS.any { it.route == route }) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        TABS.forEach { tab ->
+                            NavigationBarItem(
+                                selected = route == tab.route,
+                                onClick = {
+                                    nav.navigate(tab.route) {
+                                        popUpTo(Routes.HOME) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Ic(tab.icon, null) },
+                                label = { Text(tab.label) },
+                            )
+                        }
                     }
                 }
+            },
+            containerColor = MaterialTheme.colorScheme.background,
+            // Die Bildschirme kümmern sich selbst um Statusleiste und Tastatur.
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { padding ->
+            NavHost(nav, Routes.HOME, Modifier.padding(padding).consumeWindowInsets(padding)) {
+                composable(Routes.HOME) { HomeScreen(ui, data) }
+                composable(Routes.STORES) { StoresScreen(ui, data) }
+                composable(Routes.SETTINGS) { SettingsScreen(ui, data) }
+                composable(Routes.LICENSES) { LicensesScreen(ui) }
+                composable(Routes.DISTRIBUTE) { DistributeScreen(ui, data) }
+                composable(Routes.SHOP_START) { ShopStartScreen(ui, data) }
+                composable(Routes.SHOP) { ShopScreen(ui, data) }
+                composable("list/{id}") { ListScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
+                composable("item/{id}") { ItemScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
+                composable("scan/{id}") { ScanScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
+                composable("chain/{id}") { ChainScreen(ui, data, it.arguments?.getString("id")?.takeIf { id -> id != "new" }) }
+                composable("layout/{id}") { LayoutScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
             }
-        },
-        snackbarHost = { if (route != "scan/{id}") SnackbarHost(ui.snackbar) },
-        containerColor = MaterialTheme.colorScheme.background,
-        // Die Bildschirme kümmern sich selbst um Statusleiste und Tastatur.
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    ) { padding ->
-        NavHost(nav, Routes.HOME, Modifier.padding(padding).consumeWindowInsets(padding)) {
-            composable(Routes.HOME) { HomeScreen(ui, data) }
-            composable(Routes.STORES) { StoresScreen(ui, data) }
-            composable(Routes.SETTINGS) { SettingsScreen(ui, data) }
-            composable(Routes.LICENSES) { LicensesScreen(ui) }
-            composable(Routes.SHOP_START) { ShopStartScreen(ui, data) }
-            composable(Routes.SHOP) { ShopScreen(ui, data) }
-            composable("list/{id}") { ListScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
-            composable("item/{id}") { ItemScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
-            composable("scan/{id}") { ScanScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
-            composable("chain/{id}") { ChainScreen(ui, data, it.arguments?.getString("id")?.takeIf { id -> id != "new" }) }
-            composable("layout/{id}") { LayoutScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
         }
+        // Über Eingabefeld und Knöpfen am unteren Rand, damit Meldungen nichts verdecken, was man gleich braucht.
+        val tabs = if (TABS.any { it.route == route }) 80.dp else 0.dp
+        val below = WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = tabs)))
+        if (route != "scan/{id}") SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(below).padding(bottom = 80.dp))
     }
 }

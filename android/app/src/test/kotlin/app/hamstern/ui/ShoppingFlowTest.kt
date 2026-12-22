@@ -55,8 +55,8 @@ class ShoppingFlowTest {
     private fun tapIcon(description: String) = rule.onNodeWithContentDescription(description).performClick()
     private fun type(label: String, text: String) = rule.onNode(hasText(label) and hasSetTextAction()).performTextInput(text)
 
-    private fun add(text: String, expected: String) {
-        type("Was fehlt?", text)
+    private fun add(text: String, expected: String, field: String = "Was fehlt?") {
+        type(field, text)
         rule.onNode(hasSetTextAction()).performImeAction()
         rule.waitUntilAtLeastOneExists(hasContentDescription("$expected abhaken"), 10_000)
     }
@@ -66,7 +66,7 @@ class ShoppingFlowTest {
         shot("01-willkommen")
         type("Wie heißt du?", "André")
         tap("Loslegen")
-        waitFor("Noch keine Liste")
+        waitFor("Tippe unten alles ein")
         shot("02-leer")
 
         tap("Mehr")
@@ -78,29 +78,44 @@ class ShoppingFlowTest {
         shot("03-mehr")
         tap("Listen")
 
-        tap("Neue Liste")
-        waitFor("Private Liste")
-        type("Name", "Wocheneinkauf")
-        shot("04-neue-liste")
-        tap("Anlegen")
-        waitFor("Nichts auf der Liste")
-        add("2x Hafermilch", "Hafermilch")
-        add("Äpfel", "Äpfel")
-        add("500g Mehl", "Mehl")
-        add("Brot", "Brot")
-        add("Tiefkühlpizza", "Tiefkühlpizza")
-        add("Ladekabel", "Ladekabel")
-        add("Rewe Bio Joghurt", "Rewe Bio Joghurt")
-        type("Was fehlt?", "toma")
+        // Erst alles eintippen
+        listOf("2x Hafermilch" to "Hafermilch", "Äpfel" to "Äpfel", "500g Mehl" to "Mehl", "Brot" to "Brot").forEach { (t, e) -> add(t, e, HOME) }
+        listOf("Tiefkühlpizza", "Ladekabel", "Rewe Bio Joghurt").forEach { add(it, it, HOME) }
+        type(HOME, "toma")
         waitFor("Gehackte Tomaten")
         shot("05-vorschlaege")
         rule.onNode(hasSetTextAction()).performTextClearance()
-        shot("06-liste")
+        shot("06-topf")
 
+        // Dann verteilen
+        tap("Verteilen")
+        waitFor("Tippe an, was zusammengehört")
+        tap("Rewe Bio Joghurt")
+        waitFor("1 Artikel: wohin damit?")
+        shot("04-verteilen")
+        tap("Rewe")
+        rule.waitUntilDoesNotExist(hasText("Rewe Bio Joghurt"), 10_000)
+        waitFor("1 Artikel auf „Rewe“")
+        shot("05-verteilt-hinweis")
+        tap("Alle")
+        waitFor("6 Artikel: wohin damit?")
+        tap("Neue Liste")
+        waitFor("Private Liste")
+        type("Name", "Wocheneinkauf")
+        tap("Anlegen")
+        waitFor("Alles verteilt")
+        shot("06-verteilt")
+
+        // Steht schon auf einer Liste: nachfragen
+        type(HOME, "Brot")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        waitFor("Brot steht schon auf „Wocheneinkauf“")
+
+        tap("Rewe")
+        waitFor("Rewe Bio Joghurt")
         // Nur bei Rewe, auf Wunsch von Mia
         tap("Rewe Bio Joghurt")
         waitFor("Wo kaufen?")
-        rule.onNodeWithText("Rewe").performScrollTo().performClick()
         rule.onNodeWithText("Nur dort kaufen").performScrollTo().performClick()
         rule.onNodeWithText("Mia").performScrollTo().performClick()
         shot("07-artikel")
@@ -143,10 +158,17 @@ class ShoppingFlowTest {
         tap("Fertig")
         waitFor("4 Artikel sind offen")
 
+        // Brot und Äpfel kennt die App schon, also mit einem Tipp verteilt
+        add("Brot", "Brot", HOME)
+        add("Äpfel", "Äpfel", HOME)
+        tap("Verteilen")
+        waitFor("zuletzt Wocheneinkauf")
+        shot("15-wie-beim-letzten-mal")
+        tap("Wie beim letzten Mal (2)")
+        waitFor("Alles verteilt")
+
         // Zweiter Einkauf: sortiert nach dem gelernten Laufweg
         tap("Wocheneinkauf")
-        add("Birnen", "Birnen")
-        add("Brötchen", "Brötchen")
         add("Eis", "Eis")
         tapIcon("Zurück")
         tap("Einkaufen gehen")
@@ -190,6 +212,10 @@ class ShoppingFlowTest {
         tap("Neue Kette")
         waitFor("Was gibt es dort?")
         shot("22-kette-dunkel")
+    }
+
+    private companion object {
+        const val HOME = "Was brauchst du?"
     }
 
     private fun zone(name: String) {

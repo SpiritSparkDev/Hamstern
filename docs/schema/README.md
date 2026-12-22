@@ -46,4 +46,6 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
   `walk` und `walk_event`. Die Reihenfolge entsteht aus paarweisen Vergleichen statt aus der mittleren Position, damit
   ein kurzer Einkauf im hinteren Teil des Ladens sie nicht verschiebt.
 - **Zehnter Bereich „Vorräte und Gewürze“** für Mehl, Reis, Konserven und Saucen, dazu Tierbedarf, Elektronik und Kleidung.
+- **`shopping_list.is_inbox`** kennzeichnet den gemeinsamen Topf, in den man zuerst alles eintippt. So hat jeder Artikel
+  immer eine Liste, und der Topf wird wie jede Haushaltsliste geteilt.
 - `list_member` und `invite` gibt es nur auf dem Server. Kassenzettel und Preise folgen mit einer eigenen Migration.

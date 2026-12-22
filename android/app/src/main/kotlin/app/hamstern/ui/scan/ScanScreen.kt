@@ -87,7 +87,7 @@ fun ScanScreen(ui: Ui, data: AppData, listId: String) {
         last = ean
         ui.run {
             val product = productForBarcode(ean)
-            if (product == null) unknown = ean else ui.report(addProduct(listId, product))
+            if (product == null) unknown = ean else ui.report(elsewhere(listId, product.name) ?: addProduct(listId, product))
         }
     }
 
@@ -119,7 +119,7 @@ fun ScanScreen(ui: Ui, data: AppData, listId: String) {
             ui.run {
                 val target = product ?: createProduct(newName, data.products.guess(newName)?.categoryId)
                 assignBarcode(ean, target)
-                ui.report(addProduct(listId, target))
+                ui.report(elsewhere(listId, target.name) ?: addProduct(listId, target))
             }
         }
     }
@@ -129,6 +129,7 @@ private fun Ui.report(result: AddResult) = message(
     when (result) {
         is AddResult.Added -> "${result.name} ist auf der Liste"
         is AddResult.AlreadyOnList -> "${result.name} steht schon auf der Liste"
+        is AddResult.OnOtherList -> "${result.name} steht schon auf „${result.listName}“"
     },
 )
 

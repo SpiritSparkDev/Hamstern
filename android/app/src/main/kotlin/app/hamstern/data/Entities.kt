@@ -122,6 +122,8 @@ data class ShoppingList(
     val name: String,
     @SerialName("owner_id") @ColumnInfo("owner_id") val ownerId: String?,
     val visibility: Visibility,
+    /** Der gemeinsame Topf für Artikel, die noch keiner Liste zugeteilt sind. Einer pro Haushalt. */
+    @SerialName("is_inbox") @ColumnInfo("is_inbox", defaultValue = "0") val isInbox: Boolean = false,
     /** Nur bei visibility = household gesetzt. */
     @SerialName("household_id") @ColumnInfo("household_id") val householdId: String?,
     /** Kette, für die neue Artikel dieser Liste vorbelegt werden. */
