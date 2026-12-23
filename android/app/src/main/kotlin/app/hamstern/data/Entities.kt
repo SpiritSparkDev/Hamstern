@@ -105,6 +105,9 @@ data class Product(
     @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
 )
 
+/** Ein Barcode mit dem Namen seines Produkts. Ein Produkt hat beliebig viele, etwa einen pro Marke. */
+data class KnownBarcode(val ean: String, val name: String, @ColumnInfo("updated_at") val updatedAt: Timestamp)
+
 @Serializable
 @Entity(tableName = "barcode")
 data class Barcode(

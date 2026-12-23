@@ -61,6 +61,7 @@ import app.hamstern.ui.receipt.ManualPricesScreen
 import app.hamstern.ui.receipt.ReceiptCameraScreen
 import app.hamstern.ui.receipt.ReceiptScreen
 import app.hamstern.ui.receipt.ReceiptSourceScreen
+import app.hamstern.ui.scan.AttachBarcodeScreen
 import app.hamstern.ui.scan.ScanScreen
 import app.hamstern.ui.settings.FeaturesScreen
 import app.hamstern.ui.settings.LicensesScreen
@@ -114,6 +115,8 @@ object Routes {
     fun list(id: String) = "list/$id"
     fun item(id: String) = "item/$id"
     fun scan(listId: String) = "scan/$listId"
+    /** Weitere Barcodes für das Produkt dieses Artikels scannen. */
+    fun scanFor(itemId: String) = "scan-for/$itemId"
     fun chain(id: String?) = "chain/${id ?: "new"}"
     /** [ending]: Damit ist auch der laufende Einkauf beendet. Sonst wird nur ein Kassenzettel nachgetragen. */
     fun receiptSource(ending: Boolean) = "receipt-source/$ending"
@@ -230,6 +233,7 @@ private fun Main(ui: Ui, data: AppData) {
                 composable("list/{id}") { ListScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("item/{id}") { ItemScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("scan/{id}") { ScanScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
+                composable("scan-for/{id}") { AttachBarcodeScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("chain/{id}") { ChainScreen(ui, data, it.arguments?.getString("id")?.takeIf { id -> id != "new" }) }
                 composable("assortment/{id}") { AssortmentScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("receipt-source/{ending}") { ReceiptSourceScreen(ui, data, it.arguments?.getString("ending") == "true") }
@@ -247,7 +251,7 @@ private fun Main(ui: Ui, data: AppData) {
         // Über Eingabefeld und Knöpfen am unteren Rand, damit Meldungen nichts verdecken, was man gleich braucht.
         val tabs = if (TABS.any { it.route == route }) 80.dp else 0.dp
         val below = WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = tabs)))
-        if (route != "scan/{id}") SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(below).padding(bottom = 80.dp))
+        if (route != "scan/{id}" && route != "scan-for/{id}") SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(below).padding(bottom = 80.dp))
     }
 }
 

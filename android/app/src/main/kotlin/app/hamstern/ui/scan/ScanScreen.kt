@@ -55,6 +55,7 @@ import app.hamstern.data.Product
 import app.hamstern.domain.normalize
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.ConfirmDialog
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
@@ -106,6 +107,49 @@ fun ScanScreen(ui: Ui, data: AppData, listId: String) {
     }
 }
 
+/** Hängt weitere Barcodes an das Produkt eines Artikels, etwa für die Eigenmarken verschiedener Läden. */
+@Composable
+fun AttachBarcodeScreen(ui: Ui, data: AppData, itemId: String) {
+    val item = data.items.firstOrNull { it.item.id == itemId }?.item
+    if (item == null) {
+        LaunchedEffect(Unit) { ui.back() }
+        return
+    }
+    var last by remember { mutableStateOf<String?>(null) }
+    // Barcode und Name des Produkts, zu dem er bisher gehört
+    var taken by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun attach(ean: String) = ui.run {
+        attachBarcode(ean, item)
+        ui.message("$ean gehört jetzt zu ${item.name}")
+    }
+    fun found(ean: String) {
+        if (taken != null || ean == last) return
+        last = ean
+        ui.run {
+            val owner = productForBarcode(ean)
+            when {
+                owner == null -> attach(ean)
+                normalize(owner.name) == normalize(item.name) -> ui.message("Diesen Barcode kennt Hamstern schon als ${item.name}")
+                else -> taken = ean to owner.name
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        HamsternTopBar("Barcodes für ${item.name}", ui::back)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Scanner("Scanne nacheinander alle Marken, die dafür zählen", EAN_FORMATS, paused = taken != null) { text -> normalizeEan(text)?.let(::found) }
+            SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter))
+        }
+        MainButton("Fertig", ui::back, Modifier.fillMaxWidth().padding(16.dp))
+    }
+
+    taken?.let { (ean, owner) ->
+        ConfirmDialog("Barcode umhängen?", "$ean gehört bisher zu $owner. Soll er künftig für ${item.name} stehen?", "Umhängen", { taken = null }) { attach(ean) }
+    }
+}
+
 private fun Ui.report(result: AddResult) = message(
     when (result) {
         is AddResult.Added -> "${result.name} ist auf der Liste"
@@ -124,7 +168,7 @@ fun AssignSheet(data: AppData, ean: String, onDismiss: () -> Unit, onAssign: (Pr
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(start = 16.dp, end = 16.dp, bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
             Text("Was ist das?", style = MaterialTheme.typography.titleLarge)
-            Text("Der Barcode $ean ist neu. Ordne ihn einmal zu, danach erkennt Hamstern ihn sofort.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Der Barcode $ean ist neu. Ordne ihn einmal zu, danach erkennt Hamstern ihn sofort. Ein Produkt darf viele Barcodes haben, zum Beispiel einen pro Marke.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(
                 query, { query = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Produkt, ohne Marke") }, placeholder = { Text("Papiertaschentücher") }, singleLine = true,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(KeyboardCapitalization.Sentences),

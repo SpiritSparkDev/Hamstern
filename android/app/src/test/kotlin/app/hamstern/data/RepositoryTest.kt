@@ -401,6 +401,33 @@ class RepositoryTest {
         assertTrue(repo.preferences.session.value!!.notFound.isEmpty())
     }
 
+    @Test fun `ein Produkt hat Barcodes von mehreren Marken`() = runBlocking {
+        val list = newList()
+        val (lidl, rewe, wrong) = listOf("4000000000017", "4000000000024", "4000000000031")
+        val id = (repo.quickAdd(list, "Mineralwasser") as AddResult.Added).itemId
+        fun AppData.water() = items.single { it.item.id == id }.item
+        val water = repo.state { it.items.size == 1 }.water()
+        repo.attachBarcode(lidl, water)
+        repo.attachBarcode(rewe, water)
+        assertEquals(listOf("Mineralwasser", "Mineralwasser"), repo.barcodes.first { it.size == 2 }.map { it.name })
+
+        // Andere Kategorie macht daraus ein eigenes Produkt. Die alten Barcodes führen dann dorthin.
+        val drinks = Catalog.categoryId("Saft und Limonade")
+        repo.updateItem(id, ItemDraft("Mineralwasser", categoryId = drinks))
+        repo.state { it.products.exact("Mineralwasser")?.categoryId == drinks }
+        assertEquals(drinks, repo.productForBarcode(lidl)?.categoryId)
+        assertTrue(repo.addProduct(list, repo.productForBarcode(rewe)!!) is AddResult.AlreadyOnList)
+
+        // Falsch zugeordnet: umhängen, entfernen, zurückholen
+        repo.assignBarcode(wrong, repo.state { it.products.exact("Cola") != null }.products.exact("Cola")!!)
+        repo.attachBarcode(wrong, water)
+        assertEquals("Mineralwasser", repo.productForBarcode(wrong)?.name)
+        repo.setBarcodeDeleted(wrong, true)
+        assertEquals(null, repo.productForBarcode(wrong))
+        repo.setBarcodeDeleted(wrong, false)
+        assertEquals("Mineralwasser", repo.productForBarcode(wrong)?.name)
+    }
+
     @Test fun `Vorlage addiert zu dem, was schon auf der Liste steht`() = runBlocking {
         newList()
         val inbox = repo.state { it.inbox != null && it.more.templates.size == 3 }.inbox!!.id

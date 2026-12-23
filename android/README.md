@@ -18,7 +18,8 @@ Mindestens Android 8.0.
 - Voraussichtliche Kosten vor und während des Einkaufs
 - Laufweg einer Filiale aufnehmen; danach ist die Liste so sortiert, wie man durch den Laden läuft.
   Reihenfolge, Zwischenstopps und ausgeblendete Bereiche lassen sich von Hand anpassen
-- Barcode scannen und einmalig einem Produkt zuordnen (zxing-cpp, auf dem Gerät)
+- Barcode scannen und einmalig einem Produkt zuordnen (zxing-cpp, auf dem Gerät). Ein Produkt kann viele Barcodes haben,
+  etwa von jeder Eigenmarke einen; am Artikel lassen sie sich ansehen, ergänzen und entfernen
 - Listen mit anderen Handys im selben WLAN abgleichen (Koppeln per QR-Code) oder als Datei schicken, etwa mit Quick Share
 - Ein Artikel kann in mehreren Läden stehen und ist nach einmal Abhaken überall erledigt
 - „2 l Milch, 6 Eier“ trägt zwei Artikel ein; ein Widget zeigt Offenes und führt direkt zum Eingabefeld

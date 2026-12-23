@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -33,17 +34,21 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.Feature
+import app.hamstern.data.Item
 import app.hamstern.data.ItemDraft
 import app.hamstern.data.PriceEntry
 import app.hamstern.domain.UNIT_CHOICES
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.formatQuantity
 import app.hamstern.domain.isMeasured
+import app.hamstern.domain.normalize
 import app.hamstern.domain.parseCents
 import app.hamstern.domain.parseQuantity
+import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryPickerSheet
 import app.hamstern.ui.components.CategoryTile
@@ -173,6 +178,8 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                 }
             }
 
+            if (Feature.BARCODE in data) Barcodes(ui, item)
+
             OutlinedTextField(note, { note = it.take(300) }, Modifier.fillMaxWidth(), label = { Text("Notiz") }, placeholder = { Text("Am liebsten die mit weniger Zucker") }, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences))
 
             data.person(item.addedBy)?.let {
@@ -196,4 +203,36 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
 
     if (creating) ListDialog(ui, null, { creating = false }) { id -> place = place.copy(occasionId = id) }
     if (picking) CategoryPickerSheet(data.tree, categoryId, { picking = false }) { categoryId = it; picking = false }
+}
+
+/** Alle Barcodes, die für dieses Produkt stehen. Gleiches von verschiedenen Marken bleibt so ein Artikel. */
+@Composable
+private fun Barcodes(ui: Ui, item: Item) {
+    val all by ui.repo.barcodes.collectAsStateWithLifecycle(emptyList())
+    // Über den Namen, weil eine eigene Fassung eines Katalogprodukts eine andere ID hat.
+    val codes = all.filter { normalize(it.name) == normalize(item.name) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Barcodes", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (codes.isEmpty()) "Noch keiner. Du kannst mehrere scannen, zum Beispiel von jeder Eigenmarke einen." else "Alle zählen als ${item.name}, egal von welcher Marke.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (codes.isNotEmpty()) {
+            Panel {
+                codes.forEach { code ->
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(code.ean, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        IconButton({
+                            ui.run { setBarcodeDeleted(code.ean, true) }
+                            ui.message("Barcode entfernt", "Rückgängig") { setBarcodeDeleted(code.ean, false) }
+                        }) { Ic(R.drawable.ic_trash, "Barcode ${code.ean} entfernen") }
+                    }
+                }
+            }
+        }
+        OutlinedButton({ ui.nav.navigate(Routes.scanFor(item.id)) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+            Ic(R.drawable.ic_barcode, null)
+            Text(if (codes.isEmpty()) "Barcode scannen" else "Weiteren Barcode scannen", Modifier.padding(start = 10.dp))
+        }
+    }
 }

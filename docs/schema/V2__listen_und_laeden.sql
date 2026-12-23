@@ -82,6 +82,7 @@ CREATE TABLE product (
 );
 CREATE INDEX product_category_idx ON product (category_id);
 
+-- Ein Produkt kann viele Barcodes haben (einen pro Marke), ein Barcode gehört zu genau einem Produkt.
 -- EAN-13 oder EAN-8; zwölfstellige UPC-Codes mit führender Null.
 CREATE TABLE barcode (
     ean        VARCHAR(13) PRIMARY KEY CHECK (ean ~ '^([0-9]{8}|[0-9]{13})$'),

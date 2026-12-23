@@ -16,8 +16,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -207,6 +209,30 @@ class FeaturesFlowTest {
         tap("Rewe")
         waitFor("Los, 2 Artikel")
         gone("Voraussichtlich")
+    }
+
+    @Test fun `mehrere Barcodes am Artikel`() {
+        start()
+        type("Was brauchst du?", "Mineralwasser")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitUntilAtLeastOneExists(hasContentDescription("Mineralwasser abhaken"), 10_000)
+        tap("Mineralwasser")
+        waitFor("Barcodes")
+        rule.onNodeWithText("Barcode scannen").performScrollTo()
+        runBlocking {
+            val item = app.repository.data.first { it?.openItems?.size == 1 }!!.openItems.single().item
+            listOf("4000000000017", "4000000000024").forEach { app.repository.attachBarcode(it, item) }
+        }
+        waitFor("Alle zählen als Mineralwasser")
+        rule.onNodeWithText("Weiteren Barcode scannen").performScrollTo()
+        shot("62-barcodes")
+        tapIcon("Barcode 4000000000017 entfernen")
+        gone("4000000000017")
+        waitFor("4000000000024")
+        tap("Rückgängig")
+        waitFor("4000000000017")
+        rule.onNodeWithText("Weiteren Barcode scannen").performScrollTo().performClick()
+        waitFor("Barcodes für Mineralwasser")
     }
 
     @Test fun `Widget zeigt Offenes und öffnet das Eingabefeld`() {

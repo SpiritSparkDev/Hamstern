@@ -156,6 +156,9 @@ interface HamsternDao {
     @Query("SELECT * FROM store_layout WHERE store_id = :storeId AND deleted_at IS NULL AND (owner_id IS NULL OR owner_id = :ownerId) LIMIT 1") suspend fun layoutOf(storeId: String, ownerId: String?): StoreLayout?
     @Query("SELECT p.* FROM product p JOIN barcode b ON b.product_id = p.id WHERE b.ean = :ean AND b.deleted_at IS NULL AND p.deleted_at IS NULL")
     suspend fun productForBarcode(ean: String): Product?
+    @Query("SELECT b.ean, p.name, b.updated_at FROM barcode b JOIN product p ON p.id = b.product_id WHERE b.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY b.updated_at, b.ean")
+    fun knownBarcodes(): Flow<List<KnownBarcode>>
+    @Query("SELECT * FROM barcode WHERE ean = :ean") suspend fun barcode(ean: String): Barcode?
 
     @Upsert suspend fun put(row: Person)
     @Upsert suspend fun put(row: Household)

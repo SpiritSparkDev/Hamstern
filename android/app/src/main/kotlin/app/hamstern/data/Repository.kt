@@ -18,6 +18,7 @@ import app.hamstern.domain.normalize
 import app.hamstern.domain.parseEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -707,7 +708,18 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     // --- Barcodes -------------------------------------------------------------------------------
 
-    suspend fun productForBarcode(ean: String): Product? = dao.productForBarcode(ean)
+    val barcodes: Flow<List<KnownBarcode>> = dao.knownBarcodes()
+
+    /** Wurde das Produkt inzwischen angepasst, zählt die eigene Fassung mit demselben Namen. */
+    suspend fun productForBarcode(ean: String): Product? = dao.productForBarcode(ean)?.let { data.value?.products?.exact(it.name) ?: it }
+
+    /** Hängt einen weiteren Barcode an das Produkt eines Artikels. Ein anderes Produkt verliert ihn dabei. */
+    suspend fun attachBarcode(ean: String, item: Item) =
+        assignBarcode(ean, data.value?.products?.exact(item.name) ?: createProduct(item.name, item.categoryId))
+
+    suspend fun setBarcodeDeleted(ean: String, deleted: Boolean) {
+        dao.barcode(ean)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
 
     suspend fun assignBarcode(ean: String, product: Product) =
         dao.put(Barcode(ean, product.id, preferences.meId.value, now()))
