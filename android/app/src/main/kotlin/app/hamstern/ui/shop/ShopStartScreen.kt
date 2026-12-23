@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,8 +33,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
+import app.hamstern.data.ShoppingTrip
 import app.hamstern.domain.Fit
 import app.hamstern.domain.ShoppingFilter
 import app.hamstern.domain.fit
@@ -41,12 +45,15 @@ import app.hamstern.domain.fromOtherShop
 import app.hamstern.domain.isShown
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
+import app.hamstern.ui.components.Avatar
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.MainButton
+import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.ToggleChip
 import app.hamstern.ui.components.categoryIcon
 import app.hamstern.ui.lists.StringSetSaver
 import app.hamstern.ui.stores.StoreDialog
+import java.time.Instant
 
 private fun AppData.rows(filter: ShoppingFilter) = openItems.filter { fit(it, filter, tree).isShown }
 private fun AppData.fits(filter: ShoppingFilter): List<Fit> = openItems.map { fit(it, filter, tree) }.filter { it.isShown }
@@ -81,6 +88,7 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             Arrangement.spacedBy(24.dp),
         ) {
+            JoinShopping(ui, data)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val tiles = data.chains.map { it.id to it.name } + (null to "Woanders")
                 tiles.chunked(2).forEach { pair ->
@@ -97,10 +105,10 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
                 }
             }
 
-            if (chosen && chain != null) {
+            if (chosen && chain != null && (Feature.ROUTE in data || stores.isNotEmpty())) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Welche Filiale?", style = MaterialTheme.typography.titleMedium)
-                    Text("Mit Filiale lernt Hamstern den Laufweg und sortiert die Liste danach.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (Feature.ROUTE in data) Text("Mit Filiale lernt Hamstern den Laufweg und sortiert die Liste danach.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         stores.forEach { s -> ToggleChip(s.name, storeId == s.id, { storeId = if (storeId == s.id) null else s.id }) }
                         ToggleChip("Neue Filiale", false, { addingStore = true }, icon = R.drawable.ic_plus)
@@ -123,8 +131,7 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
                 else -> "Los, $count Artikel"
             },
             {
-                ui.repo.startShopping(chainId, storeId, categoryIds)
-                ui.nav.navigate(Routes.SHOP) { popUpTo(Routes.HOME) }
+                ui.shop(chainId, storeId, categoryIds)
             },
             Modifier.fillMaxWidth().padding(16.dp), enabled = chosen,
         )
@@ -132,6 +139,29 @@ fun ShopStartScreen(ui: Ui, data: AppData) {
 
     if (addingStore && chain != null) {
         StoreDialog(ui, chain, null, { addingStore = false }) { storeId = it }
+    }
+}
+
+private fun Ui.shop(chainId: String?, storeId: String?, categoryIds: Set<String> = emptySet(), joining: ShoppingTrip? = null) {
+    run { startShopping(chainId, storeId, categoryIds, joining) }
+    nav.navigate(Routes.SHOP) { popUpTo(Routes.HOME) }
+}
+
+/** Wer gerade unterwegs ist. Ein Tipp, und beide kaufen aus demselben Wagen. */
+@Composable
+fun JoinShopping(ui: Ui, data: AppData) {
+    // Wer schon einkauft, soll seinen Einkauf nicht aus Versehen ersetzen.
+    if (ui.repo.preferences.session.collectAsStateWithLifecycle().value != null) return
+    data.othersShopping(Instant.now()).distinctBy { it.personId }.forEach { trip ->
+        val person = data.person(trip.personId) ?: return@forEach
+        val shop = data.store(trip.storeId)?.name ?: data.chain(trip.chainId)?.name
+        Panel {
+            Row(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Avatar(person, size = 36.dp)
+                Text("${person.name} kauft gerade ein" + if (shop == null) "" else ": $shop", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                if (trip.chainId != null) Button({ ui.shop(trip.chainId, trip.storeId, joining = trip) }, shape = MaterialTheme.shapes.small) { Text("Mit einkaufen") }
+            }
+        }
     }
 }
 

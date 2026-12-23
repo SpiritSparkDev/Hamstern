@@ -242,7 +242,8 @@ CREATE TABLE invite (
     CHECK ((household_id IS NULL) <> (list_id IS NULL))
 );
 
--- Ein eingelesener Kassenzettel. Das Bild wird nicht aufbewahrt.
+-- Ein eingelesener Kassenzettel oder von Hand eingetragene Preise eines Einkaufs. Das Bild wird nicht aufbewahrt.
+-- person_id hat bezahlt. other_cents ist der Teil der Summe ohne Produkt (Pfand, nicht Zugeordnetes), er zählt für alle.
 CREATE TABLE receipt (
     id           UUID PRIMARY KEY,
     person_id    UUID REFERENCES person (id),
@@ -250,7 +251,8 @@ CREATE TABLE receipt (
     store_id     UUID REFERENCES store (id),
     purchased_at TIMESTAMPTZ NOT NULL,
     total_cents  INTEGER,
-    source       VARCHAR(10) NOT NULL CHECK (source IN ('pdf', 'photo')),
+    other_cents  INTEGER     NOT NULL DEFAULT 0,
+    source       VARCHAR(10) NOT NULL CHECK (source IN ('pdf', 'photo', 'manual')),
     updated_at   TIMESTAMPTZ NOT NULL,
     deleted_at   TIMESTAMPTZ
 );
@@ -277,3 +279,46 @@ CREATE TABLE price (
     deleted_at   TIMESTAMPTZ
 );
 CREATE INDEX price_chain_product_idx ON price (chain_id, product_id, observed_at DESC);
+
+-- Ein Einkauf, damit andere sehen, wer gerade wo unterwegs ist. ended_at leer = läuft.
+CREATE TABLE shopping_trip (
+    id         UUID PRIMARY KEY,
+    person_id  UUID REFERENCES person (id),
+    chain_id   UUID REFERENCES chain (id),
+    store_id   UUID REFERENCES store (id),
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at   TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL,
+    deleted_at TIMESTAMPTZ
+);
+
+-- Vorlage oder Rezept. Die Mengen in template_item gelten für servings Personen.
+CREATE TABLE template (
+    id         UUID PRIMARY KEY,
+    name       VARCHAR(80) NOT NULL,
+    servings   INTEGER     NOT NULL CHECK (servings > 0),
+    visibility VARCHAR(20) NOT NULL CHECK (visibility IN ('private', 'household')),
+    created_by UUID REFERENCES person (id),
+    updated_at TIMESTAMPTZ NOT NULL,
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE template_item (
+    template_id UUID         NOT NULL REFERENCES template (id) ON DELETE CASCADE,
+    position    INTEGER      NOT NULL,
+    name        VARCHAR(120) NOT NULL,
+    quantity    NUMERIC(10, 3),
+    unit        VARCHAR(20),
+    PRIMARY KEY (template_id, position)
+);
+
+-- Beglichene Schulden. Wer wem etwas schuldet, wird aus receipt, price, item_requester.share und payment berechnet.
+CREATE TABLE payment (
+    id             UUID PRIMARY KEY,
+    from_person_id UUID        NOT NULL REFERENCES person (id),
+    to_person_id   UUID        NOT NULL REFERENCES person (id),
+    amount_cents   INTEGER     NOT NULL CHECK (amount_cents > 0),
+    paid_at        TIMESTAMPTZ NOT NULL,
+    updated_at     TIMESTAMPTZ NOT NULL,
+    deleted_at     TIMESTAMPTZ
+);

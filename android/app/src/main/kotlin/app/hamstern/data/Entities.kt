@@ -268,6 +268,9 @@ data class ChainWithCategories(
 enum class ReceiptSource {
     @SerialName("pdf") PDF,
     @SerialName("photo") PHOTO,
+
+    /** Kein Zettel: Preise nach dem Einkauf selbst eingetippt. */
+    @SerialName("manual") MANUAL,
 }
 
 /** Ein eingelesener Kassenzettel. Das Bild selbst wird nicht aufbewahrt. */
@@ -275,11 +278,14 @@ enum class ReceiptSource {
 @Entity(tableName = "receipt")
 data class Receipt(
     @PrimaryKey val id: String,
+    /** Wer bezahlt hat. */
     @SerialName("person_id") @ColumnInfo("person_id") val personId: String?,
     @SerialName("chain_id") @ColumnInfo("chain_id") val chainId: String?,
     @SerialName("store_id") @ColumnInfo("store_id") val storeId: String?,
     @SerialName("purchased_at") @ColumnInfo("purchased_at") val purchasedAt: Timestamp,
     @SerialName("total_cents") @ColumnInfo("total_cents") val totalCents: Int?,
+    /** Teil der Summe, der keinem Produkt zugeordnet ist, etwa Pfand. Zählt bei der Abrechnung für alle. */
+    @SerialName("other_cents") @ColumnInfo("other_cents", defaultValue = "0") val otherCents: Int = 0,
     val source: ReceiptSource,
     @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
     @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
@@ -318,4 +324,62 @@ data class KnownOffer(
     @ColumnInfo("product_id") val productId: String?,
     @ColumnInfo("category_id") val categoryId: String?,
     @ColumnInfo("chain_id") val chainId: String,
+)
+
+/** Ein Einkauf, der gerade läuft oder gelaufen ist, damit andere ihn sehen. ended_at leer = läuft. */
+@Serializable
+@Entity(tableName = "shopping_trip")
+data class ShoppingTrip(
+    @PrimaryKey val id: String,
+    @SerialName("person_id") @ColumnInfo("person_id") val personId: String?,
+    @SerialName("chain_id") @ColumnInfo("chain_id") val chainId: String?,
+    @SerialName("store_id") @ColumnInfo("store_id") val storeId: String?,
+    @SerialName("started_at") @ColumnInfo("started_at") val startedAt: Timestamp,
+    @SerialName("ended_at") @ColumnInfo("ended_at") val endedAt: Timestamp? = null,
+    @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
+    @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
+)
+
+/** Vorlage oder Rezept: mehrere Artikel, die zusammen auf die Liste kommen. */
+@Serializable
+@Entity(tableName = "template")
+data class Template(
+    @PrimaryKey val id: String,
+    val name: String,
+    /** Für so viele Personen gelten die Mengen. */
+    val servings: Int,
+    val visibility: Visibility = Visibility.HOUSEHOLD,
+    @SerialName("created_by") @ColumnInfo("created_by") val createdBy: String?,
+    @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
+    @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
+)
+
+@Serializable
+@Entity(tableName = "template_item", primaryKeys = ["template_id", "position"])
+data class TemplateItem(
+    @SerialName("template_id") @ColumnInfo("template_id") val templateId: String,
+    val position: Int,
+    val name: String,
+    val quantity: Double? = null,
+    val unit: String? = null,
+)
+
+data class TemplateWithItems(
+    @Embedded val template: Template,
+    @Relation(parentColumn = "id", entityColumn = "template_id") val rows: List<TemplateItem>,
+) {
+    val items get() = rows.sortedBy { it.position }
+}
+
+/** Jemand hat Schulden aus der Abrechnung beglichen. */
+@Serializable
+@Entity(tableName = "payment")
+data class Payment(
+    @PrimaryKey val id: String,
+    @SerialName("from_person_id") @ColumnInfo("from_person_id") val fromPersonId: String,
+    @SerialName("to_person_id") @ColumnInfo("to_person_id") val toPersonId: String,
+    @SerialName("amount_cents") @ColumnInfo("amount_cents") val amountCents: Int,
+    @SerialName("paid_at") @ColumnInfo("paid_at") val paidAt: Timestamp,
+    @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
+    @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
 )

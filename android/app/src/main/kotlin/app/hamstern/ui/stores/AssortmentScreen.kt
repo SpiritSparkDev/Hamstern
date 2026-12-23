@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.Assorted
+import app.hamstern.data.Feature
 import app.hamstern.data.Price
 import app.hamstern.data.PriceEntry
 import app.hamstern.domain.formatCents
@@ -54,6 +55,7 @@ import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.ToggleChip
+import app.hamstern.ui.lists.OfferComparison
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
@@ -102,21 +104,21 @@ fun AssortmentScreen(ui: Ui, data: AppData, chainId: String) {
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(shown, key = { normalize(it.name) }) { entry ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { opened = entry.name }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().clickable(enabled = Feature.PRICES in data) { opened = entry.name }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                     ) {
                         CategoryTile(entry.categoryId, data.tree)
                         val latest = entry.prices.firstOrNull()
                         Column(Modifier.weight(1f)) {
                             Text(entry.name, style = MaterialTheme.typography.titleMedium)
-                            Text(latest?.let { "vom ${it.day}" } ?: "noch kein Preis", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (Feature.PRICES in data) Text(latest?.let { "vom ${it.day}" } ?: "noch kein Preis", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (latest != null) Text(latest.perUnit, style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
         }
-        MainButton("Preis eintragen", { opened = "" }, Modifier.fillMaxWidth().padding(16.dp), icon = R.drawable.ic_plus)
+        if (Feature.PRICES in data) MainButton("Preis eintragen", { opened = "" }, Modifier.fillMaxWidth().padding(16.dp), icon = R.drawable.ic_plus)
     }
 
     opened?.let { name ->
@@ -143,6 +145,7 @@ private fun PriceSheet(ui: Ui, data: AppData, entry: Assorted, chainId: String, 
                 val known = data.products.search(name, limit = 4).filter { normalize(it.name) != normalize(name) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { known.forEach { p -> ToggleChip(p.name, false, { name = p.name }) } }
             }
+            OfferComparison(data, null, entry.name)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     amount, { amount = it.take(9) }, Modifier.weight(1f), label = { Text("Preis") }, suffix = { Text("€") }, singleLine = true,

@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 import app.hamstern.ui.HamsternRoot
 import app.hamstern.ui.theme.HamsternTheme
+import app.hamstern.widget.ListWidget
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as HamsternApp
@@ -35,10 +37,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         app.lanSync.stop()
+        app.scope.launch { app.backup.run() }
         super.onStop()
     }
 
     private fun receive(intent: Intent) {
+        when (intent.action) {
+            ListWidget.ACTION_ADD -> app.openShop.value = false
+            ListWidget.ACTION_SHOP -> app.openShop.value = true
+        }
         val uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)

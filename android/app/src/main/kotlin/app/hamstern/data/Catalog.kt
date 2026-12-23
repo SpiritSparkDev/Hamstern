@@ -1,6 +1,7 @@
 package app.hamstern.data
 
 import app.hamstern.domain.normalize
+import app.hamstern.domain.parseEntry
 import java.time.Instant
 import java.util.UUID
 
@@ -19,6 +20,19 @@ object Catalog {
 
     fun categoryId(name: String) = stableId("category", name)
     fun chainId(name: String) = stableId("chain", name)
+
+    /** Drei Beispiele zum Loslegen, für vier Personen. Sie lassen sich ändern und löschen. */
+    val templates: List<Pair<Template, List<TemplateItem>>> by lazy {
+        listOf(
+            "Grillabend" to "8 Bratwurst; 4 Grillkäse; 1 Baguette; 1 kg Kartoffeln; 1 Kopfsalat; 500 g Tomaten; 1 Gurke; Grillsauce; Ketchup; Grillkohle; 8 Flaschen Bier; 2 l Limonade",
+            "Pfannkuchen" to "500 g Mehl; 1 l Milch; 6 Eier; Salz; Butter; Marmelade",
+            "Spaghetti Bolognese" to "500 g Spaghetti; 500 g Hackfleisch; 2 Dosen Gehackte Tomaten; 2 Zwiebeln; 2 Möhren; Knoblauch; Tomatenmark; 100 g Parmesan",
+        ).map { (name, rows) ->
+            val id = stableId("template", name)
+            Template(id, name, servings = 4, createdBy = null, updatedAt = EPOCH) to
+                rows.split("; ").mapIndexed { i, row -> parseEntry(row).let { TemplateItem(id, i, it.name, it.quantity, it.unit) } }
+        }
+    }
 
     // "# grob | icon", "## mittel | icon", "- fein | icon: Produkte"
     private val SOURCE = """

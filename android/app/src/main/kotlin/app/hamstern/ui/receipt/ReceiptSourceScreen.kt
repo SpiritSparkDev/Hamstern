@@ -39,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
 import app.hamstern.receipt.upright
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
@@ -72,12 +73,12 @@ fun ReceiptSourceScreen(ui: Ui, data: AppData, ending: Boolean) {
         HamsternTopBar(if (ending) "Einkauf fertig" else "Kassenzettel einlesen", ui::back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
             Text(
-                "Mit dem Kassenzettel lernt Hamstern, was es im Laden gibt und was es kostet. Gelesen wird nur auf deinem Handy, das Bild wird nicht gespeichert.",
+                if (Feature.RECEIPTS !in data) "Mit Preisen lernt Hamstern, was es im Laden gibt und was dein Einkauf kostet." else "Mit dem Kassenzettel lernt Hamstern, was es im Laden gibt und was es kostet. Gelesen wird nur auf deinem Handy, das Bild wird nicht gespeichert.",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Panel {
-                ActionRow(R.drawable.ic_camera, "Kassenzettel fotografieren", "Lange Zettel gehen auch in mehreren Stücken") { ui.nav.navigate(Routes.receiptCamera(ending)) }
-                ActionRow(R.drawable.ic_file_import, "Kassenzettel importieren", "PDF aus der App des Ladens oder ein Bild") { import.launch(arrayOf("application/pdf", "image/*")) }
+                if (Feature.RECEIPTS in data) ActionRow(R.drawable.ic_camera, "Kassenzettel fotografieren", "Lange Zettel gehen auch in mehreren Stücken") { ui.nav.navigate(Routes.receiptCamera(ending)) }
+                if (Feature.RECEIPTS in data) ActionRow(R.drawable.ic_file_import, "Kassenzettel importieren", "PDF aus der App des Ladens oder ein Bild") { import.launch(arrayOf("application/pdf", "image/*")) }
                 if (ending) ActionRow(R.drawable.ic_pencil, "Preise selbst eintragen", "Für alles, was im Wagen liegt") { ui.nav.navigate(Routes.PRICES) }
             }
         }

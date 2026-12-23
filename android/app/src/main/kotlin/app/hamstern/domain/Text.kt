@@ -115,3 +115,12 @@ class ProductIndex(products: List<Product>, private val usage: Map<String, Int> 
             .maxByOrNull { it.key.length }?.product
     }
 }
+
+// Kommas in Zahlen ("1,5 l") trennen nicht.
+private val SEPARATORS = Regex("""\s*(?:(?<!\d),|,(?!\d)|[;\n]|\s+und\s+(?=\d))\s*""", RegexOption.IGNORE_CASE)
+
+/** Teilt "2 l Milch, 6 Eier und 3 Zwiebeln" in einzelne Einträge. "Salz und Pfeffer" bleibt zusammen. */
+fun splitEntries(input: String): List<String> = input.split(SEPARATORS).map { it.trim() }.filter { it.isNotEmpty() }
+
+/** Der Teil, an dem gerade geschrieben wird. */
+fun lastEntry(input: String): String = input.substring(SEPARATORS.findAll(input).lastOrNull()?.range?.last?.plus(1) ?: 0)

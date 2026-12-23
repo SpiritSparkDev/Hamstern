@@ -34,20 +34,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AddResult
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
 import app.hamstern.data.Product
 import app.hamstern.data.isOccasion
+import app.hamstern.data.joinNames
 import app.hamstern.domain.formatNumber
+import app.hamstern.domain.lastEntry
 import app.hamstern.domain.normalize
 import app.hamstern.domain.parseEntry
 import app.hamstern.domain.sectionsByCategory
+import app.hamstern.domain.splitEntries
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryTile
@@ -55,6 +64,7 @@ import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.ItemRow
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val RECENT_LIMIT = 15
 
@@ -83,11 +93,14 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         HamsternTopBar(list.name, ui::back, listOfNotNull(data.chain(list.defaultChainId)?.takeIf { it.name != list.name }?.let { "Für ${it.name}" }, costs.text).joinToString(" · ").ifEmpty { null }) {
-            IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") }
+            if (Feature.BARCODE in data) IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") }
             Box {
                 IconButton({ menu = true }) { Ic(R.drawable.ic_dots_vertical, "Mehr") }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Liste bearbeiten") }, { menu = false; editing = true }, leadingIcon = { Ic(R.drawable.ic_pencil, null) })
+                    if (Feature.TEMPLATES in data && items.isNotEmpty()) {
+                        DropdownMenuItem({ Text("Als Vorlage speichern") }, { menu = false; ui.nav.navigate(Routes.templateEdit(null, listId)) }, leadingIcon = { Ic(R.drawable.ic_template, null) })
+                    }
                     DropdownMenuItem({ Text("Liste löschen") }, {
                         menu = false
                         ui.run {
@@ -142,10 +155,23 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withScan: Boolean = false) {
-    var text by rememberSaveable { mutableStateOf("") }
-    val parsed = remember(text) { parseEntry(text) }
-    val suggestions = remember(text, data) { data.products.search(parsed.name, limit = 4) }
+fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withScan: Boolean = false, focusRequest: MutableStateFlow<Boolean>? = null) {
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val text = field.text
+    val multi = Feature.MULTI_ENTRY in data
+    // Vorschläge gelten für das, was gerade getippt wird, also den letzten Teil.
+    val last = remember(text, multi) { if (multi) lastEntry(text) else text }
+    val parsed = remember(last) { parseEntry(last) }
+    val suggestions = remember(last, data) { data.products.search(parsed.name, limit = 4) }
+    val focus = remember { FocusRequester() }
+    if (focusRequest != null) {
+        val requested by focusRequest.collectAsStateWithLifecycle()
+        LaunchedEffect(requested) {
+            if (!requested) return@LaunchedEffect
+            focusRequest.value = false
+            focus.requestFocus()
+        }
+    }
 
     fun report(result: AddResult?, entry: String) {
         when (result) {
@@ -156,14 +182,25 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
         }
     }
     fun submit() {
-        val entry = text
-        if (entry.isBlank()) return
-        text = ""
-        ui.run { report(quickAdd(listId, entry), entry) }
+        val entries = if (multi) splitEntries(text) else listOf(text).filter { it.isNotBlank() }
+        if (entries.isEmpty()) return
+        field = TextFieldValue()
+        ui.run {
+            if (entries.size == 1) return@run report(quickAdd(listId, entries[0]), entries[0])
+            val (added, existing) = addMany(listId, entries)
+            val new = if (added == 1) "1 Artikel eingetragen" else "$added Artikel eingetragen"
+            ui.message(if (existing.isEmpty()) new else "$new. Schon notiert: ${joinNames(existing)}")
+        }
     }
     fun pick(product: Product) {
         val entry = listOfNotNull(parsed.quantity?.let { formatNumber(it) + (parsed.unit?.let { u -> " $u" } ?: "x") }, product.name).joinToString(" ")
-        text = ""
+        val before = text.removeSuffix(last)
+        if (before.isNotBlank()) {
+            // Mitten in einer Aufzählung: ergänzen und weiterschreiben lassen.
+            field = "$before$entry, ".let { TextFieldValue(it, TextRange(it.length)) }
+            return
+        }
+        field = TextFieldValue()
         ui.run { report(elsewhere(listId, product.name) ?: addProduct(listId, product, parsed.quantity, parsed.unit), entry) }
     }
 
@@ -182,11 +219,11 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
             if (suggestions.isNotEmpty()) HorizontalDivider()
             Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 OutlinedTextField(
-                    text, { text = it.take(120) }, Modifier.weight(1f),
+                    field, { if (it.text.length <= if (multi) 600 else 120) field = it }, Modifier.weight(1f).focusRequester(focus),
                     placeholder = { Text(placeholder) }, singleLine = true, shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
-                    trailingIcon = if (!withScan) null else {
+                    trailingIcon = if (!withScan || Feature.BARCODE !in data) null else {
                         { IconButton({ ui.nav.navigate(Routes.scan(listId)) }) { Ic(R.drawable.ic_barcode, "Barcode scannen") } }
                     },
                 )

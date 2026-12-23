@@ -15,7 +15,8 @@ BEGIN
     FOREACH t IN ARRAY ARRAY[
         'person', 'household', 'household_member', 'category', 'chain', 'chain_category', 'product', 'barcode',
         'store', 'store_zone', 'shopping_list', 'item', 'item_chain', 'item_requester',
-        'walk', 'walk_event', 'store_layout', 'layout_zone', 'receipt', 'price'
+        'walk', 'walk_event', 'store_layout', 'layout_zone', 'receipt', 'price',
+        'shopping_trip', 'template', 'template_item', 'payment'
     ] LOOP
         EXECUTE format('INSERT INTO %I SELECT * FROM jsonb_populate_recordset(NULL::%I, $1)', t, t) USING doc -> 'tables' -> t;
     END LOOP;

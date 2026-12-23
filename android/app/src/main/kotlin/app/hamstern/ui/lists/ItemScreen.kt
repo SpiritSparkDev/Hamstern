@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
 import app.hamstern.data.ItemDraft
 import app.hamstern.data.PriceEntry
 import app.hamstern.domain.UNIT_CHOICES
@@ -43,7 +44,6 @@ import app.hamstern.domain.formatQuantity
 import app.hamstern.domain.isMeasured
 import app.hamstern.domain.parseCents
 import app.hamstern.domain.parseQuantity
-import app.hamstern.ui.stores.describe
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryPickerSheet
 import app.hamstern.ui.components.CategoryTile
@@ -51,7 +51,12 @@ import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.Panel
+import app.hamstern.ui.components.Stepper
 import app.hamstern.ui.components.ToggleChip
+import app.hamstern.ui.stores.describe
+import kotlin.math.roundToInt
+
+private val SharesSaver = listSaver<Map<String, Double>, String>({ m -> m.map { "${it.key} ${it.value}" } }, { l -> l.associate { it.substringBefore(' ') to it.substringAfter(' ').toDouble() } })
 
 val StringSetSaver = listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })
 
@@ -72,7 +77,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     var place by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(data.placeOf(row)) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var only by rememberSaveable { mutableStateOf(item.onlyAtChain) }
-    var requesters by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.requesterIds) }
+    var requesters by rememberSaveable(stateSaver = SharesSaver) { mutableStateOf(row.item.let { data.more.wishes.requesters[it.id] }.orEmpty().associate { it.personId to it.share }) }
     var picking by rememberSaveable { mutableStateOf(false) }
 
     var price by rememberSaveable { mutableStateOf("") }
@@ -108,7 +113,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
             val amount = parseQuantity(quantity) ?: 1.0
             val measured = isMeasured(unit)
             val last = data.prices.history(item.productId, name).firstOrNull()
-            OutlinedTextField(
+            if (Feature.PRICES in data) OutlinedTextField(
                 price, { price = it.take(9) }, Modifier.fillMaxWidth(),
                 label = { Text(if (measured) "Preis für ${formatQuantity(amount, unit)}" else "Preis pro Stück oder Packung") },
                 singleLine = true, isError = !priceValid, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -132,6 +137,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
             }
 
             PlacePicker(data, place, { creating = true }) { place = it }
+            OfferComparison(data, item.productId, name)
             if (place.chainIds.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().toggleable(only, role = Role.Switch, onValueChange = { only = it }).padding(vertical = 8.dp),
@@ -145,12 +151,23 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                 }
             }
 
-            if (data.persons.size > 1) {
+            if (Feature.REQUESTERS in data && data.persons.size > 1) {
                 Column {
                     Text("Auf Wunsch von", style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         data.persons.forEach { p ->
-                            ToggleChip(p.name, p.id in requesters, { requesters = if (p.id in requesters) requesters - p.id else requesters + p.id })
+                            ToggleChip(p.name, p.id in requesters, { requesters = if (p.id in requesters) requesters - p.id else requesters + (p.id to 1.0) })
+                        }
+                    }
+                    if (Feature.SETTLEMENT in data && requesters.size > 1) {
+                        Text("Wer zahlt wie viel davon?", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                        val total = requesters.values.sum()
+                        data.persons.filter { it.id in requesters }.forEach { p ->
+                            val share = requesters.getValue(p.id)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${p.name}: ${(share / total * 100).roundToInt()} %", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                Stepper(share.roundToInt(), "Anteil von ${p.name}", 1..9) { requesters = requesters + (p.id to it.toDouble()) }
+                            }
                         }
                     }
                 }

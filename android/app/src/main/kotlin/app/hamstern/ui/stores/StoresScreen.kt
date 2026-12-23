@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.ChainWithCategories
+import app.hamstern.data.Feature
 import app.hamstern.data.Store
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
@@ -63,7 +64,7 @@ fun StoresScreen(ui: Ui, data: AppData) {
                 }
             }
         }
-        item {
+        if (Feature.RECEIPTS in data) item {
             Panel { ActionRow(R.drawable.ic_receipt, "Kassenzettel einlesen", "Übernimmt die Preise ins Sortiment des Ladens") { ui.nav.navigate(Routes.receiptSource(ending = false)) } }
         }
         items(data.chains, key = { it.id }) { chain ->
@@ -84,7 +85,7 @@ fun StoresScreen(ui: Ui, data: AppData) {
                     }
                     TextButton({ ui.nav.navigate(Routes.assortment(chain.id)) }) {
                         Ic(R.drawable.ic_coins, null, Modifier.size(18.dp))
-                        Text(if (assortment.isEmpty()) "Sortiment und Preise" else "Sortiment und Preise (${assortment.size})", Modifier.padding(start = 6.dp))
+                        Text((if (Feature.PRICES in data) "Sortiment und Preise" else "Sortiment") + if (assortment.isEmpty()) "" else " (${assortment.size})", Modifier.padding(start = 6.dp))
                     }
                 }
             }
@@ -106,7 +107,8 @@ private fun StoreRow(data: AppData, store: Store, onClick: () -> Unit) {
                 1 -> "Laufweg aus 1 Aufnahme"
                 else -> "Laufweg aus $walks Aufnahmen"
             }
-            Text(listOfNotNull(store.address, state).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val details = listOfNotNull(store.address, state.takeIf { Feature.ROUTE in data })
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Ic(R.drawable.ic_chevron_right, null)
     }

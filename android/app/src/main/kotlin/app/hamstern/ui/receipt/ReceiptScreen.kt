@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
 import app.hamstern.data.Item
 import app.hamstern.data.PriceEntry
 import app.hamstern.data.ReceiptSource
@@ -68,12 +69,12 @@ import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.ToggleChip
 import app.hamstern.ui.lists.SectionHeader
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 private val PURCHASED = DateTimeFormatter.ofPattern("d.M.yyyy, HH:mm")
 
@@ -95,8 +96,16 @@ private fun ReviewLine.toRow() = PriceRow(this, amountCents?.let { formatCents(i
 
 private fun List<PriceRow>.replace(row: PriceRow) = map { if (it.line.id == row.line.id) row else it }
 
-/** Was im laufenden Einkauf abgehakt wurde. */
-private fun AppData.cart(since: Instant): List<Item> = items.map { it.item }.filter { it.checked && it.checkedAt?.isBefore(since) == false }
+/** Wer hat bezahlt? Nur für die Abrechnung wichtig, deshalb ohne sie nicht zu sehen. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PayerPicker(data: AppData, payerId: String?, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    if (Feature.SETTLEMENT !in data || data.persons.size < 2) return
+    Column(modifier) {
+        Text("Wer hat bezahlt?", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { data.persons.forEach { p -> ToggleChip(p.name, payerId == p.id, { onChange(p.id) }) } }
+    }
+}
 
 @Composable
 fun ReceiptScreen(ui: Ui, data: AppData, ending: Boolean) {
@@ -128,13 +137,14 @@ private fun Review(ui: Ui, data: AppData, source: ReceiptSource, receipt: Parsed
     var chainId by rememberSaveable { mutableStateOf(session?.chainId ?: printedChain?.id) }
     val purchasedAt = rememberSaveable { (receipt.purchasedAt?.atZone(ZoneId.systemDefault())?.toInstant() ?: Instant.now()).toEpochMilli() }.let(Instant::ofEpochMilli)
     val bought = remember(chainId) {
-        if (session != null) data.cart(session.startedAt)
+        if (session != null) data.cart(session).map { it.item }
         else data.boughtWithoutPrice(chainId, purchasedAt.minus(Duration.ofHours(6)), purchasedAt.plus(Duration.ofHours(6)))
     }
     // Andere Kette, andere bekannte Abkürzungen: dann neu zuordnen.
     var rows by rememberSaveable(chainId, stateSaver = RowsSaver) {
         mutableStateOf(matchReceipt(receipt.lines, bought, chainId?.let { data.prices.aliases(it) }.orEmpty(), data.products).map { it.toRow() })
     }
+    var payerId by rememberSaveable { mutableStateOf(data.meId) }
     var assigning by rememberSaveable { mutableStateOf<Int?>(null) }
 
     val entries = rows.mapNotNull { it.toEntry() }
@@ -157,6 +167,7 @@ private fun Review(ui: Ui, data: AppData, source: ReceiptSource, receipt: Parsed
                     } else if (printedChain != null && printedChain.id != session.chainId) {
                         Text("Auf dem Zettel steht ${printedChain.name}. Ist es der richtige?", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
                     }
+                    PayerPicker(data, payerId) { payerId = it }
                     receipt.totalCents?.let { total -> TotalCheck(read.sumOf { it.cents ?: 0 } + receipt.depositCents, total) }
                 }
             }
@@ -176,7 +187,7 @@ private fun Review(ui: Ui, data: AppData, source: ReceiptSource, receipt: Parsed
         SaveButton(entries.size, rows.all { it.valid }) {
             val chain = chainId
             ui.run {
-                val saved = saveReceipt(source, chain, session?.storeId, purchasedAt, receipt.totalCents, entries)
+                val saved = saveReceipt(source, chain, session?.storeId, purchasedAt, receipt.totalCents, entries, payerId)
                 val message = if (saved) "${countPrices(entries.size)} gespeichert" else "Dieser Kassenzettel ist schon gespeichert"
                 if (ending) ui.leaveShopping(message) else {
                     ui.message(message)
@@ -219,19 +230,21 @@ fun ManualPricesScreen(ui: Ui, data: AppData) {
         return
     }
     var rows by rememberSaveable(stateSaver = RowsSaver) {
-        mutableStateOf(data.cart(session.startedAt).sortedBy { it.checkedAt }.mapIndexed { i, item -> item.toReviewLine(i).toRow() })
+        mutableStateOf(data.cart(session).map { it.item }.sortedBy { it.checkedAt }.mapIndexed { i, item -> item.toReviewLine(i).toRow() })
     }
+    var payerId by rememberSaveable { mutableStateOf(data.meId) }
     val entries = rows.mapNotNull { it.toEntry() }
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         HamsternTopBar("Preise eintragen", ui::back, data.chain(session.chainId)?.name)
         LazyColumn(Modifier.weight(1f)) {
             if (rows.isEmpty()) item { EmptyState(R.drawable.ic_basket, "Der Wagen ist leer", "Hake beim Einkaufen ab, was du gekauft hast. Dann kannst du hier die Preise eintragen.") }
             else item { Text("Trag ein, was du weißt. Leere Felder bleiben einfach leer.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge) }
+            if (rows.isNotEmpty()) item { PayerPicker(data, payerId, Modifier.padding(horizontal = 16.dp)) { payerId = it } }
             priceRows(rows, { rows = rows.replace(it) }, null)
         }
         SaveButton(entries.size, rows.all { it.valid }) {
             ui.run {
-                savePrices(entries, session.chainId, session.storeId)
+                saveReceipt(ReceiptSource.MANUAL, session.chainId, session.storeId, Instant.now(), entries.sumOf { it.amountCents }, entries, payerId)
                 ui.leaveShopping("${countPrices(entries.size)} gespeichert")
             }
         }

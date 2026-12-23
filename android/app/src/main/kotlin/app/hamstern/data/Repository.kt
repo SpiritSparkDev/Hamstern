@@ -2,6 +2,10 @@ package app.hamstern.data
 
 import androidx.room.withTransaction
 import app.hamstern.domain.Costs
+import app.hamstern.domain.Debt
+import app.hamstern.domain.ParsedEntry
+import app.hamstern.domain.balances
+import app.hamstern.domain.debts
 import app.hamstern.domain.KnownHere
 import app.hamstern.domain.PriceBook
 import app.hamstern.domain.ShoppingFilter
@@ -39,14 +43,19 @@ class AppData(
     private val layoutInput: LayoutInput,
     offers: List<KnownOffer>,
     val prices: PriceBook,
+    val more: More,
+    /** Eingeschaltete Zusatzfunktionen. */
+    val features: Set<Feature>,
 ) {
+    operator fun contains(feature: Feature) = feature in features
+
     private val offersByChain = offers.groupBy { it.chainId }
     private val knownAt = HashMap<String, KnownHere>()
 
     /** Was man bei dieser Kette laut früheren Listen und Einkäufen bekommt. */
     fun shoppingFilter(chainId: String?, categoryIds: Set<String> = emptySet()): ShoppingFilter {
         val chain = chain(chainId) ?: return ShoppingFilter(null, categoryIds)
-        return ShoppingFilter(chain, categoryIds, knownAt.getOrPut(chain.id) { KnownHere.of(offersByChain[chain.id].orEmpty(), tree) })
+        return ShoppingFilter(chain, categoryIds, otherShops = Feature.OTHER_SHOPS in features, known = knownAt.getOrPut(chain.id) { KnownHere.of(offersByChain[chain.id].orEmpty(), tree) })
     }
 
     val me: Person? = persons.firstOrNull { it.id == meId }
@@ -116,6 +125,25 @@ class AppData(
         return byName.values.sortedBy { normalize(it.name) }
     }
 
+    /** Wer schuldet wem wie viel, über alle Kassenzettel und Zahlungen. */
+    fun debts(): List<Debt> =
+        debts(balances(persons.mapTo(mutableSetOf()) { it.id }, more.receipts, prices.all, more.wishes.requesters, more.wishes.privateItems, more.payments, more.wishes.joinedAt))
+
+    /**
+     * Was im laufenden Einkauf schon im Wagen liegt, auch von anderen, die im selben Laden mit einkaufen.
+     * Neuestes zuerst.
+     */
+    fun cart(session: ShoppingSession): List<ItemWithRefs> = items.filter { row ->
+        val item = row.item
+        val mine = item.checkedBy == null || item.checkedBy == meId
+        item.checked && item.checkedAt?.isBefore(session.startedAt) == false &&
+            (mine || (Feature.LIVE in features && session.chainId != null && item.checkedChainId == session.chainId))
+    }.sortedByDescending { it.item.checkedAt }
+
+    /** Einkäufe anderer, die gerade laufen. Vergessene verschwinden nach vier Stunden. */
+    fun othersShopping(now: Instant): List<ShoppingTrip> =
+        if (Feature.LIVE !in features) emptyList() else more.trips.filter { it.personId != null && it.personId != meId && person(it.personId) != null && it.startedAt.isAfter(now.minus(4, ChronoUnit.HOURS)) }
+
     fun person(id: String?) = persons.firstOrNull { it.id == id }
     fun chain(id: String?) = chains.firstOrNull { it.id == id }
     fun store(id: String?) = stores.firstOrNull { it.id == id }
@@ -142,6 +170,19 @@ class AppData(
 /** Ein Produkt im Sortiment einer Kette, Preise neueste zuerst. */
 data class Assorted(val name: String, val categoryId: String?, val prices: List<Price>)
 
+class More(
+    /** Laufende Einkäufe, auch die anderer Personen. */
+    val trips: List<ShoppingTrip>,
+    val templates: List<TemplateWithItems>,
+    val receipts: List<Receipt>,
+    val payments: List<Payment>,
+    val wishes: Wishes,
+)
+
+class Wishes(val requesters: Map<String, List<ItemRequester>>, val privateItems: Set<String>, val joinedAt: Map<String, Instant>)
+
+class ShopKnowledge(val layout: LayoutInput, val offers: List<KnownOffer>, val prices: PriceBook, val features: Set<Feature>)
+
 class LayoutInput(
     val zones: List<StoreZone>,
     val walks: List<Walk>,
@@ -160,7 +201,8 @@ data class ItemDraft(
     /** Anlass und Läden, leer = bleibt, wie es ist. */
     val place: Place? = null,
     val onlyAtChain: Boolean = false,
-    val requesterIds: Set<String> = emptySet(),
+    /** Person und Kostenanteil. */
+    val requesters: Map<String, Double> = emptyMap(),
 )
 
 /** Wohin ein Artikel gehört: höchstens ein Anlass, beliebig viele Läden. Beides leer = noch nicht verteilt. */
@@ -206,9 +248,18 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         Base(me, persons, CategoryTree(cats), chains, products)
     }
     private val layoutInput = combine(dao.zones(), dao.walks(), dao.walkEvents(), dao.layouts(), dao.layoutZones(), ::LayoutInput)
-    private val shopping = combine(layoutInput, dao.knownOffers(), dao.prices()) { layout, offers, prices -> Triple(layout, offers, PriceBook(prices)) }
+    private val shopping = combine(layoutInput, dao.knownOffers(), dao.prices(), preferences.features) { layout, offers, prices, features ->
+        // Ohne Preise bleibt das Buch leer, dann verschwinden Kosten und Vergleiche überall von selbst.
+        ShopKnowledge(layout, offers, PriceBook(if (Feature.PRICES in features) prices else emptyList()), features)
+    }
+    private val wishes = combine(dao.requesters(), dao.privateItems(), dao.members()) { all, hidden, members ->
+        Wishes(all.groupBy { it.itemId }, hidden.toSet(), members.groupBy { it.personId }.mapValues { (_, rows) -> rows.minOf { it.joinedAt } })
+    }
+    private val more = combine(dao.openTrips(), dao.templates(), dao.receipts(), dao.payments(), wishes, ::More)
 
-    val data: StateFlow<AppData?> = combine(base, dao.lists(), dao.items(), dao.stores(), shopping) { b, lists, items, stores, (layout, offers, prices) ->
+    private val rows = combine(dao.items(), dao.stores(), ::Pair)
+
+    val data: StateFlow<AppData?> = combine(base, dao.lists(), rows, shopping, more) { b, lists, (items, stores), known, more ->
         val listIds = lists.mapTo(mutableSetOf()) { it.id }
         AppData(
             meId = b.meId,
@@ -220,9 +271,11 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
             lists = lists.filter { !it.isInbox },
             items = items.filter { it.item.listId in listIds },
             stores = stores,
-            layoutInput = layout,
-            offers = offers,
-            prices = prices,
+            layoutInput = known.layout,
+            offers = known.offers,
+            prices = known.prices,
+            more = more,
+            features = known.features,
         )
     }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -241,6 +294,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         Catalog.chains.forEach { (chain, categories) ->
             if (dao.seedChain(chain) != -1L) dao.insertChainCategories(categories)
         }
+        Catalog.templates.forEach { (template, rows) -> if (dao.seedTemplate(template) != -1L) dao.insertTemplateItems(rows) }
         ensureInbox()
         // Aufnahmen ohne laufenden Einkauf (etwa aus einer Sicherung) können nicht fortgesetzt werden.
         dao.openWalks().filter { it.id != preferences.session.value?.walkId }.forEach {
@@ -454,7 +508,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         // Setzt auch "nur dort" zurück, wenn kein Laden übrig ist.
         dao.item(id)?.let { place(it, it.listId, dao.chainsOf(id)); if (draft.place != null) assign(it, draft.place) }
         dao.clearItemRequesters(id)
-        dao.insertItemRequesters(draft.requesterIds.map { ItemRequester(id, it) })
+        dao.insertItemRequesters(draft.requesters.map { (person, share) -> ItemRequester(id, person, share) })
     }
 
     /** Merkt sich eine selbst gewählte Kategorie als eigenes Produkt, damit sie nächstes Mal stimmt. */
@@ -478,6 +532,12 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
     suspend fun setChecked(id: String, checked: Boolean) = db.withTransaction {
         val item = dao.item(id) ?: return@withTransaction
         val now = now()
+        val boughtAt = item.checkedAt
+        if (!checked && item.checked && boughtAt != null && boughtAt.isBefore(now.minus(12, ChronoUnit.HOURS))) {
+            // Wieder nötig, nicht verklickt: Der alte Kauf bleibt stehen, sonst ginge der Rhythmus verloren.
+            again(item)
+            return@withTransaction
+        }
         val session = preferences.session.value
         dao.put(
             item.copy(
@@ -494,6 +554,117 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         if (checked && session.currentZoneId != null) {
             dao.put(WalkEvent(newId(), walkId, session.currentZoneId, id, item.categoryId, now))
         }
+    }
+
+    /** Trägt einen früher gekauften Artikel noch einmal ein, mit derselben Menge und denselben Läden. */
+    private suspend fun again(old: Item, listId: String = old.listId): Item {
+        val now = now()
+        val item = old.copy(
+            id = newId(), listId = listId, checked = false, checkedBy = null, checkedAt = null, checkedStoreId = null, checkedChainId = null,
+            addedBy = preferences.meId.value, createdAt = now, updatedAt = now,
+        )
+        dao.put(item)
+        dao.insertItemChains(dao.chainsOf(old.id).map { ItemChain(item.id, it) })
+        dao.insertItemRequesters(transferDao.itemRequesters().filter { it.itemId == old.id }.map { it.copy(itemId = item.id) })
+        return item
+    }
+
+    /** Nimmt einen Vorschlag an. Der Anlass vom letzten Mal zählt nicht, der Laden schon. Gibt die ID zurück. */
+    suspend fun addDue(name: String): String? = db.withTransaction {
+        val key = normalize(name)
+        val old = transferDao.items().filter { it.checked && it.deletedAt == null && normalize(it.name) == key }.maxByOrNull { it.checkedAt ?: it.createdAt } ?: return@withTransaction null
+        val inbox = dao.inboxes().firstOrNull() ?: return@withTransaction null
+        val item = again(old, inbox.id)
+        val chains = dao.chainsOf(item.id).toSet()
+        if (chains.isNotEmpty()) assign(item, Place(chainIds = chains))
+        item.id
+    }
+
+    /**
+     * Hier heute nicht zu bekommen: blendet den Artikel für diesen Einkauf aus und streicht den Laden.
+     * Steht er danach für keinen anderen Laden mehr, fragt die Oberfläche, wohin.
+     */
+    suspend fun notFound(itemId: String): Placement? = db.withTransaction {
+        val item = dao.item(itemId) ?: return@withTransaction null
+        val chainId = preferences.session.value?.chainId
+        updateSession { it.copy(notFound = it.notFound + itemId) }
+        val chains = dao.chainsOf(itemId).toSet()
+        val occasion = dao.list(item.listId)?.takeIf { it.isOccasion }?.id
+        if (chainId == null || chainId !in chains) Placement(itemId, item.listId, chains.toList()) else assign(item, Place(occasion, chains - chainId))
+    }
+
+    suspend fun undoNotFound(before: Placement) {
+        updateSession { it.copy(notFound = it.notFound - before.itemId) }
+        undoAssign(listOf(before))
+    }
+
+    // --- Vorlagen ---------------------------------------------------------------------------------
+
+    suspend fun saveTemplate(id: String?, name: String, servings: Int, entries: List<ParsedEntry>, visibility: Visibility = Visibility.HOUSEHOLD): String = db.withTransaction {
+        val old = id?.let { dao.template(it) }
+        val template = old?.copy(name = name.trim(), servings = servings, updatedAt = now())
+            ?: Template(newId(), name.trim(), servings, visibility, preferences.meId.value, now())
+        dao.put(template)
+        dao.clearTemplateItems(template.id)
+        dao.insertTemplateItems(entries.mapIndexed { i, e -> TemplateItem(template.id, i, e.name.replaceFirstChar { it.uppercase() }, e.quantity, e.unit) })
+        template.id
+    }
+
+    /** Trägt mehrere Artikel auf einmal ein. Gibt zurück, was neu ist und was es schon gab. */
+    suspend fun addMany(listId: String, texts: List<String>): Pair<Int, List<String>> {
+        var added = 0
+        val existing = mutableListOf<String>()
+        texts.forEach { text ->
+            when (val result = quickAdd(listId, text)) {
+                is AddResult.AlreadyOnList -> existing += result.name
+                is AddResult.OnOtherList -> existing += result.name
+                null -> Unit
+                else -> added++
+            }
+        }
+        return added to existing
+    }
+
+    suspend fun setTemplateDeleted(id: String, deleted: Boolean) {
+        dao.template(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
+
+    /** Legt Zutaten auf eine Liste. Steht etwas schon offen darauf, wird die Menge addiert statt doppelt eingetragen. */
+    suspend fun addAll(listId: String, entries: List<ParsedEntry>) = db.withTransaction {
+        val products = data.value?.products
+        val inbox = dao.list(listId)?.isInbox == true
+        entries.forEach { e ->
+            val key = normalize(e.name)
+            // Vom Topf aus zählt auch, was schon bei einem Laden steht. Anlässe bleiben getrennt.
+            val candidates = if (inbox) dao.openItems().filter { it.listId == listId || dao.list(it.listId)?.let { l -> l.deletedAt == null && l.defaultChainId != null } == true } else dao.itemsOf(listId)
+            val existing = candidates.firstOrNull { !it.checked && normalize(it.name) == key }
+            when {
+                existing == null -> add(listId, e.name, products?.guess(e.name), e.quantity, e.unit)
+                existing.quantity != null && e.quantity != null && existing.unit == e.unit ->
+                    dao.put(existing.copy(quantity = existing.quantity + e.quantity, updatedAt = now()))
+                existing.quantity == null && e.quantity != null -> dao.put(existing.copy(quantity = e.quantity, unit = e.unit, updatedAt = now()))
+            }
+        }
+    }
+
+    // --- Abrechnung -------------------------------------------------------------------------------
+
+    suspend fun pay(debt: Debt): String {
+        val payment = Payment(newId(), debt.from, debt.to, debt.cents, now(), now())
+        dao.put(payment)
+        return payment.id
+    }
+
+    suspend fun setPaymentDeleted(id: String, deleted: Boolean) {
+        dao.payment(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    }
+
+    /** Mit dem Kassenzettel verschwinden auch seine Preise, damit man ihn neu einlesen kann. */
+    suspend fun setReceiptDeleted(id: String, deleted: Boolean) = db.withTransaction {
+        val receipt = dao.receipt(id) ?: return@withTransaction
+        val now = now()
+        dao.pricesOf(id).filter { (it.deletedAt == null) == deleted }.forEach { dao.put(it.copy(deletedAt = if (deleted) now else null, updatedAt = now)) }
+        dao.put(receipt.copy(deletedAt = if (deleted) now else null, updatedAt = now))
     }
 
     // --- Preise ---------------------------------------------------------------------------------
@@ -518,10 +689,10 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
     }
 
     /** Speichert einen Kassenzettel mit seinen Preisen. false = genau dieser wurde schon eingelesen. */
-    suspend fun saveReceipt(source: ReceiptSource, chainId: String?, storeId: String?, purchasedAt: Instant, totalCents: Int?, entries: List<PriceEntry>): Boolean = db.withTransaction {
+    suspend fun saveReceipt(source: ReceiptSource, chainId: String?, storeId: String?, purchasedAt: Instant, totalCents: Int?, entries: List<PriceEntry>, payerId: String? = preferences.meId.value): Boolean = db.withTransaction {
         val at = purchasedAt.truncatedTo(ChronoUnit.MILLIS)
         if (totalCents != null && dao.countReceipts(chainId, at, totalCents) > 0) return@withTransaction false
-        val receipt = Receipt(newId(), preferences.meId.value, chainId, storeId, at, totalCents, source, now())
+        val receipt = Receipt(newId(), payerId, chainId, storeId, at, totalCents, totalCents?.let { it - entries.sumOf(PriceEntry::amountCents) } ?: 0, source, now())
         dao.put(receipt)
         savePrices(entries, chainId, storeId, at, receipt.id)
         true
@@ -570,8 +741,14 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     // --- Einkauf und Aufnahme -------------------------------------------------------------------
 
-    fun startShopping(chainId: String?, storeId: String?, categoryIds: Set<String>) =
-        preferences.setSession(ShoppingSession(now(), chainId, storeId, categoryIds))
+    /** [joining]: Einkauf einer anderen Person, bei dem man mitmacht. Dann zählt ihr Wagen von Anfang an mit. */
+    suspend fun startShopping(chainId: String?, storeId: String?, categoryIds: Set<String>, joining: ShoppingTrip? = null) {
+        val now = now()
+        val trip = ShoppingTrip(newId(), preferences.meId.value, chainId, storeId, now, updatedAt = now)
+        val live = Feature.LIVE in preferences.features.value
+        preferences.setSession(ShoppingSession(joining?.startedAt ?: now, chainId, storeId, categoryIds, tripId = trip.id.takeIf { live }))
+        if (live) dao.put(trip)
+    }
 
     fun updateSession(change: (ShoppingSession) -> ShoppingSession) {
         preferences.session.value?.let { preferences.setSession(change(it)) }
@@ -579,7 +756,9 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     suspend fun finishShopping() {
         if (preferences.session.value?.walkId != null) finishRecording(save = true)
+        val tripId = preferences.session.value?.tripId
         preferences.setSession(null)
+        tripId?.let { dao.trip(it) }?.let { dao.put(it.copy(endedAt = now(), updatedAt = now())) }
     }
 
     suspend fun startRecording() {

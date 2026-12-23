@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -239,5 +240,15 @@ private fun CategoryRow(id: String, tree: CategoryTree, selected: Boolean, onCli
         CategoryTile(id, tree)
         Text(tree[id]?.name.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         if (selected) Ic(R.drawable.ic_check, "Ausgewählt")
+    }
+}
+
+/** Zahl mit Minus und Plus, etwa für Personen. */
+@Composable
+fun Stepper(value: Int, label: String, range: IntRange, modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        IconButton({ onChange(value - 1) }, enabled = value > range.first) { Ic(R.drawable.ic_minus, "$label verringern") }
+        Text("$value", Modifier.widthIn(min = 32.dp), style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        IconButton({ onChange(value + 1) }, enabled = value < range.last) { Ic(R.drawable.ic_plus, "$label erhöhen") }
     }
 }

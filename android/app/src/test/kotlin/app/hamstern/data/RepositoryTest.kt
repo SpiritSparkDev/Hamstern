@@ -1,5 +1,11 @@
 package app.hamstern.data
 
+import java.io.IOException
+import java.time.LocalDate
+import java.time.Duration
+import java.time.Instant
+import app.hamstern.domain.Debt
+import app.hamstern.domain.ParsedEntry
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -337,6 +343,132 @@ class RepositoryTest {
         assertEquals("Mia", other.state { it.me != null }.me?.name)
     }
 
+    @Test fun `zusammen einkaufen und abrechnen über zwei Geräte`() = runBlocking {
+        newList()
+        val rewe = Catalog.chainId("Rewe")
+        val inbox = repo.state { it.inbox != null }.inbox!!.id
+        val ids = listOf("Milch", "Brot").map { (repo.quickAdd(inbox, it) as AddResult.Added).itemId }
+        repo.assign(ids, Place(chainIds = setOf(rewe)))
+
+        val other = device()
+        other.prepare()
+        other.createMe("Mia")
+        suspend fun sync() = repeat(2) {
+            val (a, b) = repo.exportShared() to other.exportShared()
+            repo.mergeShared(b)
+            other.mergeShared(a)
+        }
+        repo.startShopping(rewe, null, emptySet())
+        repo.setChecked(ids[0], true)
+        sync()
+
+        val seen = other.state { d -> d.persons.size == 2 && d.othersShopping(Instant.now()).isNotEmpty() && d.items.size == 2 }
+        val trip = seen.othersShopping(Instant.now()).single()
+        assertEquals("André", seen.person(trip.personId)?.name)
+        other.startShopping(rewe, null, emptySet(), joining = trip)
+        other.setChecked(ids[1], true)
+        assertEquals(setOf("Milch", "Brot"), other.state { d -> d.items.all { it.item.checked } }.cart(other.preferences.session.value!!).map { it.item.name }.toSet())
+        other.finishShopping()
+        sync()
+        assertEquals(2, repo.state { d -> d.items.all { it.item.checked } }.cart(repo.preferences.session.value!!).size)
+
+        // Mia wollte das Brot allein, der Rest und das Pfand gehen durch zwei.
+        val mia = repo.state { it.persons.size == 2 }.persons.single { it.name == "Mia" }.id
+        repo.updateItem(ids[1], ItemDraft("Brot", requesters = mapOf(mia to 1.0)))
+        repo.saveReceipt(ReceiptSource.MANUAL, rewe, null, Instant.now(), 524, listOf(PriceEntry("Milch", 200, itemId = ids[0]), PriceEntry("Brot", 300, itemId = ids[1])))
+        repo.finishShopping()
+        sync()
+        val debt = repo.state { it.debts().isNotEmpty() && it.more.trips.isEmpty() }.debts().single()
+        assertEquals(mia to 300 + 100 + 12, debt.from to debt.cents)
+        assertEquals(listOf(debt), other.state { it.debts().isNotEmpty() }.debts())
+        other.pay(debt)
+        sync()
+        repo.state { it.more.payments.isNotEmpty() && it.debts().isEmpty() }
+        Unit
+    }
+
+    @Test fun `ausverkauft wandert der Artikel weiter und kommt mit Rückgängig zurück`() = runBlocking {
+        newList()
+        val (lidl, rewe) = Catalog.chainId("Lidl") to Catalog.chainId("Rewe")
+        val milk = (repo.quickAdd(repo.state { it.inbox != null }.inbox!!.id, "Milch") as AddResult.Added).itemId
+        repo.assign(listOf(milk), Place(chainIds = setOf(lidl, rewe)))
+        repo.startShopping(lidl, null, emptySet())
+        val before = repo.notFound(milk)!!
+        assertEquals(setOf(rewe), repo.state { it.openItems.singleOrNull()?.chainIds?.size == 1 }.openItems.single().chainIds)
+        assertEquals(setOf(milk), repo.preferences.session.value?.notFound)
+        repo.undoNotFound(before)
+        repo.state { it.openItems.singleOrNull()?.chainIds == setOf(lidl, rewe) }
+        assertTrue(repo.preferences.session.value!!.notFound.isEmpty())
+    }
+
+    @Test fun `Vorlage addiert zu dem, was schon auf der Liste steht`() = runBlocking {
+        newList()
+        val inbox = repo.state { it.inbox != null && it.more.templates.size == 3 }.inbox!!.id
+        val milk = (repo.quickAdd(inbox, "1 l Milch") as AddResult.Added).itemId
+        repo.assign(listOf(milk), Place(chainIds = setOf(Catalog.chainId("Rewe"))))
+        repo.addAll(inbox, listOf(ParsedEntry("Milch", 0.5, "l"), ParsedEntry("Mehl", 500.0, "g")))
+        val items = repo.state { it.openItems.size == 2 && it.openItems.any { row -> row.item.quantity == 1.5 } }.openItems
+        assertEquals(milk, items.single { it.item.name == "Milch" }.item.id)
+        assertEquals(Catalog.categoryId("Backzutaten"), items.single { it.item.name == "Mehl" }.item.categoryId)
+        assertEquals(2 to listOf("Milch"), repo.addMany(inbox, listOf("2 Gurken", "Milch", "Reis")))
+    }
+
+    @Test fun `früher Gekauftes bleibt als Kauf stehen, wenn es wieder auf die Liste kommt`() = runBlocking {
+        val list = newList()
+        val old = (repo.quickAdd(list, "2 Milch") as AddResult.Added).itemId
+        repo.setChecked(old, true)
+        // Gerade erst abgehakt: nur verklickt, kein zweiter Kauf.
+        repo.setChecked(old, false)
+        assertEquals(1, repo.state { it.openItems.size == 1 }.items.size)
+        repo.setChecked(old, true)
+        val bought = databases[0].dao().item(old)!!
+        databases[0].dao().put(bought.copy(checkedAt = Instant.now().minus(Duration.ofDays(6))))
+        repo.setChecked(old, false)
+        val data = repo.state { it.items.size == 2 && it.openItems.size == 1 }
+        assertEquals(2.0, data.openItems.single().item.quantity!!, 0.0)
+        assertTrue(data.items.single { it.item.id == old }.item.checked)
+    }
+
+    @Test fun `Sicherung täglich, höchstens sieben, und nur bei Änderungen`() = runBlocking {
+        val list = newList()
+        val files = linkedMapOf<String, String>()
+        var full = false
+        var n = 0
+        val store = object : BackupStore {
+            override fun write(name: String, text: String): String {
+                if (full) throw IOException()
+                return "$name#${n++}".also { files[it] = text }
+            }
+            override fun delete(place: String) { files.remove(place) }
+        }
+        var day = LocalDate.of(2026, 12, 1)
+        val backup = AutoBackup(repo, store) { day }
+        backup.run()
+        backup.run()
+        assertEquals("ohne Änderung keine zweite Datei", 1, n)
+        repeat(10) {
+            repo.quickAdd(list, "Artikel $it")
+            day = day.plusDays(1)
+            backup.run()
+        }
+        repo.quickAdd(list, "Noch einer")
+        backup.run()
+        assertEquals(7, files.size)
+        assertEquals("hamstern-2026-12-11.json", files.keys.last().substringBefore('#'))
+        assertTrue(files.values.last().contains("Noch einer"))
+
+        full = true
+        repo.quickAdd(list, "Zu viel")
+        backup.run()
+        assertTrue(repo.preferences.backup.value.failed)
+        assertEquals("alte Sicherungen bleiben", 7, files.size)
+        full = false
+        repo.preferences.setFeatures(listOf(Feature.BACKUP), false)
+        backup.run()
+        assertEquals(7, files.size)
+        assertTrue(repo.preferences.backup.value.failed)
+    }
+
     @Test fun `fremde Dateien werden abgelehnt`() = runBlocking {
         listOf("kein json", "{}", """{"format":"etwas","exported_at":"2026-01-01T00:00:00Z","me_id":null,"tables":{}}""").forEach {
             assertThrows(ImportException::class.java) { runBlocking { repo.import(it) } }
@@ -355,7 +487,7 @@ class RepositoryTest {
         repo.setItemDeleted(gone, true)
         repo.updateItem(
             milk,
-            ItemDraft("Milch", 1.5, "l", Catalog.categoryId("Milch und Sahne"), "Die \"gute\" mit Komma, bitte\nund Zeilenumbruch", Place(chainIds = setOf(Catalog.chainId("Lidl"))), true, data.persons.map { it.id }.toSet()),
+            ItemDraft("Milch", 1.5, "l", Catalog.categoryId("Milch und Sahne"), "Die \"gute\" mit Komma, bitte\nund Zeilenumbruch", Place(chainIds = setOf(Catalog.chainId("Lidl"))), true, data.persons.associate { it.id to 1.0 }),
         )
         repo.assignBarcode("4000521006112", repo.createProduct("Puddingpulver", Catalog.categoryId("Backzutaten")))
         repo.saveChain(null, "Media Markt", setOf(Catalog.categoryId("Elektronik")))
@@ -368,6 +500,8 @@ class RepositoryTest {
         repo.finishShopping()
         val zones = repo.state { it.layout(store).walkCount == 1 }.layout(store).zones
         repo.saveReceipt(ReceiptSource.PDF, Catalog.chainId("Lidl"), store, java.time.Instant.parse("2026-12-22T13:35:12.345Z"), 159, listOf(PriceEntry("Milch", 159, 1.5, "l", milk, "VOLLMILCH")))
+        repo.saveTemplate(null, "Waffeln", 2, listOf(ParsedEntry("mehl", 250.0, "g"), ParsedEntry("Eier", 3.0, null)))
+        repo.pay(Debt(data.persons[0].id, data.persons[1].id, 250))
         repo.addStopover(store, "Flaschenautomat", null, zones.reversed())
     }
 
@@ -376,5 +510,6 @@ class RepositoryTest {
     private fun Tables.sets() = listOf(
         person, household, householdMember, category, chain, chainCategory, product, barcode, store, storeZone,
         shoppingList, item, itemChain, itemRequester, walk, walkEvent, storeLayout, layoutZone, receipt, price,
+        shoppingTrip, template, templateItem, payment,
     ).map { it.toSet() }
 }

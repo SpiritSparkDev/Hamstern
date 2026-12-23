@@ -53,6 +53,10 @@ data class Tables(
     @SerialName("layout_zone") val layoutZone: List<LayoutZone> = emptyList(),
     val receipt: List<Receipt> = emptyList(),
     val price: List<Price> = emptyList(),
+    @SerialName("shopping_trip") val shoppingTrip: List<ShoppingTrip> = emptyList(),
+    val template: List<Template> = emptyList(),
+    @SerialName("template_item") val templateItem: List<TemplateItem> = emptyList(),
+    val payment: List<Payment> = emptyList(),
 )
 
 fun Tables.sharedOnly(): Tables {
@@ -69,6 +73,8 @@ fun Tables.sharedOnly(): Tables {
 
     // Eine laufende Aufnahme gehört noch dem Gerät, auf dem sie läuft.
     val walks = walk.filter { it.endedAt != null }
+    val templates = template.filter { it.visibility == Visibility.HOUSEHOLD }
+    val templateIds = templates.mapTo(mutableSetOf()) { it.id }
     val walkIds = walks.mapTo(mutableSetOf()) { it.id }
     return copy(
         product = products,
@@ -79,6 +85,8 @@ fun Tables.sharedOnly(): Tables {
         itemRequester = itemRequester.filter { it.itemId in itemIds },
         price = price.filter { it.itemId == null || it.itemId in itemIds }.filter { normalize(it.name) !in hiddenNames }
             .map { if (it.productId == null || it.productId in productIds) it else it.copy(productId = null) },
+        template = templates,
+        templateItem = templateItem.filter { it.templateId in templateIds },
         walk = walks,
         walkEvent = walkEvent.filter { it.walkId in walkIds && (it.itemId == null || it.itemId in itemIds) },
     )
@@ -102,9 +110,14 @@ class Transfer(private val db: HamsternDb) {
         return compactJson.encodeToString(Export.serializer(), Export(exportedAt = Instant.now(), meId = meId, tables = tables))
     }
 
+    /** Ändert sich nur, wenn sich an den Daten etwas geändert hat. */
+    suspend fun fingerprint(): String = hash(db.withTransaction { readAll() })
+
     /** Ändert sich nur, wenn sich an den gemeinsamen Daten etwas geändert hat. */
-    suspend fun sharedFingerprint(): String {
-        val text = compactJson.encodeToString(Tables.serializer(), db.withTransaction { readAll() }.sharedOnly())
+    suspend fun sharedFingerprint(): String = hash(db.withTransaction { readAll() }.sharedOnly())
+
+    private fun hash(tables: Tables): String {
+        val text = compactJson.encodeToString(Tables.serializer(), tables)
         return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
@@ -162,6 +175,12 @@ class Transfer(private val db: HamsternDb) {
 
         dao.putReceipts(newer(old.receipt, i.receipt, { it.id }, { it.updatedAt }))
         dao.putPrices(newer(old.price, i.price, { it.id }, { it.updatedAt }))
+
+        dao.putTrips(newer(old.shoppingTrip, i.shoppingTrip, { it.id }, { it.updatedAt }))
+        val templates = newer(old.template, i.template, { it.id }, { it.updatedAt })
+        dao.putTemplates(templates)
+        replaceChildren(templates, { it.id }, i.templateItem, { it.templateId }, db.dao()::clearTemplateItems, dao::putTemplateItems)
+        dao.putPayments(newer(old.payment, i.payment, { it.id }, { it.updatedAt }))
     }
 
     private fun <T> newer(old: List<T>, new: List<T>, id: (T) -> String, updatedAt: (T) -> Instant): List<T> {
@@ -203,5 +222,9 @@ class Transfer(private val db: HamsternDb) {
         layoutZone = dao.layoutZones(),
         receipt = dao.receipts(),
         price = dao.prices(),
+        shoppingTrip = dao.trips(),
+        template = dao.templates(),
+        templateItem = dao.templateItems(),
+        payment = dao.payments(),
     )
 }

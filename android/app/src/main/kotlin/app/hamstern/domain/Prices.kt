@@ -17,9 +17,9 @@ data class Costs(val cents: Int, val known: Int, val unknown: Int) {
 }
 
 /** Alle bekannten Preise. Schätzt, was ein Artikel in einem Laden kostet. */
-class PriceBook(prices: List<Price>) {
+class PriceBook(val all: List<Price>) {
     // Neueste zuerst
-    private val sorted = prices.sortedByDescending { it.observedAt }
+    private val sorted = all.sortedByDescending { it.observedAt }
     private val byName = sorted.groupBy { normalize(it.name) }
     private val byProduct = sorted.filter { it.productId != null }.groupBy { it.productId!! }
 
@@ -78,4 +78,32 @@ fun parseCents(text: String): Int? {
     val value = text.replace("€", "").trim().replace(',', '.')
     if (!Regex("""\d{1,5}(\.\d{0,2})?""").matches(value)) return null
     return (value.toDouble() * 100).roundToInt().takeIf { it > 0 }
+}
+
+/** Zuletzt bezahlter Preis bei einer Kette, umgerechnet auf ein Kilo, einen Liter oder ein Stück (unit leer). */
+data class Offer(val chainId: String, val cents: Int, val unit: String?, val price: Price) {
+    val text get() = formatCents(cents) + if (unit == null) "" else " pro $unit"
+}
+
+fun Price.perUnit(): Pair<Int, String?> {
+    for ((dimension, base) in listOf(MASS to "kg", VOLUME to "l")) {
+        val factor = dimension[unit] ?: continue
+        return (amountCents / (quantity * factor) * 1000).roundToInt() to base
+    }
+    return (amountCents / quantity).roundToInt() to null
+}
+
+/** Vergleicht den jeweils neuesten Preis jeder Kette, günstigste zuerst. Nur, was sich wirklich vergleichen lässt. */
+fun PriceBook.compare(productId: String?, name: String): List<Offer> {
+    val offers = history(productId, name).filter { it.chainId != null }.distinctBy { it.chainId }
+        .map { p -> p.perUnit().let { (cents, unit) -> Offer(p.chainId!!, cents, unit, p) } }
+    // Kilopreis und Stückpreis nebeneinander sagen nichts. Es zählt die Angabe, die die meisten Läden haben.
+    return offers.groupBy { it.unit }.values.maxByOrNull { it.size }.orEmpty().sortedBy { it.cents }
+}
+
+/** Günstigstes Angebot, wenn es bei einer anderen Kette als [chainId] weniger kostet als dort. */
+fun PriceBook.cheaperThan(chainId: String, productId: String?, name: String): Offer? {
+    val offers = compare(productId, name)
+    val here = offers.firstOrNull { it.chainId == chainId } ?: return null
+    return offers.first().takeIf { it.cents < here.cents }
 }

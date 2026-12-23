@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
+import app.hamstern.data.Feature
 import app.hamstern.data.ImportException
 import app.hamstern.sync.Invitation
 import app.hamstern.sync.NotPairedException
@@ -55,23 +56,24 @@ import app.hamstern.ui.components.SectionTitle
 import app.hamstern.ui.scan.Scanner
 import app.hamstern.ui.settings.ActionRow
 import io.nayuki.qrcodegen.QrCode
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withContext
-import zxingcpp.BarcodeReader
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import zxingcpp.BarcodeReader
 
 /** Listen mit anderen Handys teilen, ganz ohne Server. */
 @Composable
 fun SyncScreen(ui: Ui) {
     val context = LocalContext.current
     val links by ui.repo.preferences.links.collectAsStateWithLifecycle()
+    val features by ui.repo.preferences.features.collectAsStateWithLifecycle()
     var inviting by rememberSaveable { mutableStateOf(false) }
     var unlinking by rememberSaveable { mutableStateOf(false) }
 
@@ -82,27 +84,29 @@ fun SyncScreen(ui: Ui) {
                 InviteCode(ui) { inviting = false }
                 return@Column
             }
-            SectionTitle("Im selben WLAN")
-            Hint("Gekoppelte Handys gleichen sich von selbst ab, solange Hamstern auf beiden offen ist. Private Listen bleiben auf deinem Handy.")
-            if (links.peers.isNotEmpty()) {
-                Panel {
-                    links.peers.sortedByDescending { it.lastSync }.forEach { peer ->
-                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                            Text(peer.name, style = MaterialTheme.typography.titleMedium)
-                            Hint("Zuletzt abgeglichen: ${TIME.format(peer.lastSync.atZone(ZoneId.systemDefault()))}")
+            if (Feature.SYNC in features) {
+                SectionTitle("Im selben WLAN")
+                Hint("Gekoppelte Handys gleichen sich von selbst ab, solange Hamstern auf beiden offen ist. Unterwegs reicht der Hotspot von einem der beiden. Private Listen bleiben auf deinem Handy.")
+                if (links.peers.isNotEmpty()) {
+                    Panel {
+                        links.peers.sortedByDescending { it.lastSync }.forEach { peer ->
+                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text(peer.name, style = MaterialTheme.typography.titleMedium)
+                                Hint("Zuletzt abgeglichen: ${TIME.format(peer.lastSync.atZone(ZoneId.systemDefault()))}")
+                            }
                         }
                     }
+                    MainButton("Jetzt abgleichen", {
+                        ui.run {
+                            val count = ui.sync.syncNearby()
+                            ui.message(if (count > 0) "Abgeglichen" else "Kein gekoppeltes Handy gefunden. Ist Hamstern dort offen und im selben WLAN?")
+                        }
+                    }, Modifier.fillMaxWidth())
                 }
-                MainButton("Jetzt abgleichen", {
-                    ui.run {
-                        val count = ui.sync.syncNearby()
-                        ui.message(if (count > 0) "Abgeglichen" else "Kein gekoppeltes Handy gefunden. Ist Hamstern dort offen und im selben WLAN?")
-                    }
-                }, Modifier.fillMaxWidth())
+                OutlinedButton({ inviting = true }, Modifier.fillMaxWidth()) { Text("QR-Code zeigen") }
+                OutlinedButton({ ui.nav.navigate(Routes.SYNC_SCAN) }, Modifier.fillMaxWidth()) { Text("QR-Code vom anderen Handy scannen") }
+                if (links.keys.isNotEmpty()) TextButton({ unlinking = true }) { Text("Kopplung aufheben") }
             }
-            OutlinedButton({ inviting = true }, Modifier.fillMaxWidth()) { Text("QR-Code zeigen") }
-            OutlinedButton({ ui.nav.navigate(Routes.SYNC_SCAN) }, Modifier.fillMaxWidth()) { Text("QR-Code vom anderen Handy scannen") }
-            if (links.keys.isNotEmpty()) TextButton({ unlinking = true }) { Text("Kopplung aufheben") }
 
             SectionTitle("Ohne WLAN", Modifier.padding(top = 10.dp))
             Panel {
@@ -220,6 +224,10 @@ fun IncomingFile(ui: Ui, incoming: MutableStateFlow<Uri?>) {
     if (remember(file) { ui.receipts.isReceipt(file) }) {
         LaunchedEffect(file) {
             incoming.value = null
+            if (Feature.RECEIPTS !in ui.repo.preferences.features.value) {
+                ui.message("Kassenzettel einlesen ist in den Funktionen ausgeschaltet")
+                return@LaunchedEffect
+            }
             ui.receipts.readFile(file)
             ui.nav.navigate(Routes.receipt(ending = false)) { launchSingleTop = true }
         }

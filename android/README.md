@@ -20,7 +20,17 @@ Mindestens Android 8.0.
   Reihenfolge, Zwischenstopps und ausgeblendete Bereiche lassen sich von Hand anpassen
 - Barcode scannen und einmalig einem Produkt zuordnen (zxing-cpp, auf dem Gerät)
 - Listen mit anderen Handys im selben WLAN abgleichen (Koppeln per QR-Code) oder als Datei schicken, etwa mit Quick Share
-- Sicherung als JSON speichern und einspielen
+- Ein Artikel kann in mehreren Läden stehen und ist nach einmal Abhaken überall erledigt
+- „2 l Milch, 6 Eier“ trägt zwei Artikel ein; ein Widget zeigt Offenes und führt direkt zum Eingabefeld
+- Vorlagen und Rezepte, umgerechnet auf die Personenzahl
+- Schlägt vor, was nach dem eigenen Rhythmus wieder fällig ist
+- „Gab's nicht“ schiebt einen Artikel beim Einkaufen zum nächsten Laden
+- Vergleicht die letzten Preise der Läden, auch pro Kilo oder Liter
+- Zu zweit einkaufen mit gemeinsamem Wagen, danach abrechnen, wer wem etwas schuldet
+- Sicherung als JSON speichern und einspielen, dazu täglich automatisch in Download/Hamstern (letzte sieben)
+
+Zusatzfunktionen lassen sich unter Einstellungen > Funktionen einzeln oder gruppenweise abschalten (`data/Features.kt`).
+Abschalten blendet nur aus und gilt pro Gerät, Daten werden nicht gelöscht.
 
 Mit dem Server kommen: Konten, Abgleich von überall und im Hintergrund, Einladungen zu einzelnen Listen.
 
@@ -33,6 +43,15 @@ Daten sind mit AES-256-GCM verschlüsselt (`sync/Channel.kt`). Private Listen we
 Bekannte Grenzen: Der Schlüssel gilt für alle gekoppelten Geräte zusammen. Wer eine geteilte Liste nachträglich auf
 privat stellt, holt sie von den anderen Geräten nicht zurück. Ab targetSdk 37 braucht der Abgleich zusätzlich die
 Berechtigung `ACCESS_LOCAL_NETWORK`.
+
+Gemeinsam einkaufen läuft über denselben Abgleich. Beide Handys brauchen also dasselbe WLAN oder den Hotspot von einem
+der beiden, und Hamstern muss auf beiden offen sein. Von überall geht es erst mit dem Server.
+
+## Abrechnung
+
+`domain/Settlement.kt` berechnet die Schulden bei jeder Anzeige neu aus Kassenzetteln, Preisen, Anteilen und Zahlungen,
+gespeichert wird kein Kontostand. Artikel „auf Wunsch von“ zahlen diese Personen nach ihren Anteilen, alles andere alle zu
+gleichen Teilen, die zu dem Zeitpunkt schon dabei waren. Artikel privater Listen zählen nicht.
 
 ## Kassenzettel
 
@@ -72,6 +91,7 @@ Für eine richtige Veröffentlichung braucht es einen eigenen, geheimen Schlüss
 | `domain` | Reine Logik ohne Android: Einkaufsfilter, Laufweg, Texteingabe, Produktsuche |
 | `receipt` | Kassenzettel lesen: PDF, Foto, Texterkennung |
 | `sync` | Abgleich von Handy zu Handy |
+| `widget` | Widget für den Startbildschirm |
 | `ui` | Compose-Bildschirme |
 
 Das Datenbankschema ist mit dem Server abgestimmt, siehe [docs/schema](../docs/schema/README.md).

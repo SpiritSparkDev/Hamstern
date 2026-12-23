@@ -1,6 +1,7 @@
 package app.hamstern.ui.settings
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -39,9 +40,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.BuildConfig
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.BackupState
+import app.hamstern.data.Feature
 import app.hamstern.data.ImportException
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
@@ -53,10 +57,12 @@ import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.NameDialog
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.SectionTitle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WelcomeScreen(ui: Ui) {
@@ -107,11 +113,15 @@ fun SettingsScreen(ui: Ui, data: AppData) {
             ui.message(if (ok) "Sicherung gespeichert" else "Die Datei konnte nicht geschrieben werden")
         }
     }
+    val backup by ui.repo.preferences.backup.collectAsStateWithLifecycle()
     val import = rememberImport(ui) { ui.message(it ?: "Sicherung eingespielt") }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HamsternTopBar("Einstellungen", ui::back)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Panel { ActionRow(R.drawable.ic_adjustments, "Funktionen", "Schalte ein und aus, was du brauchst") { ui.nav.navigate(Routes.FEATURES) } }
+            }
             item {
                 SectionTitle("Haushalt") {
                     TextButton({ addingPerson = true }) {
@@ -135,7 +145,10 @@ fun SettingsScreen(ui: Ui, data: AppData) {
             }
             item {
                 SectionTitle("Gemeinsam nutzen", Modifier.padding(top = 10.dp))
-                Panel { ActionRow(R.drawable.ic_route, "Andere Handys", "Listen im WLAN abgleichen oder per Quick Share schicken") { ui.nav.navigate(Routes.SYNC) } }
+                Panel {
+                    ActionRow(R.drawable.ic_device_mobile, "Andere Handys", "Listen im WLAN abgleichen oder per Quick Share schicken") { ui.nav.navigate(Routes.SYNC) }
+                    if (Feature.SETTLEMENT in data) ActionRow(R.drawable.ic_coins, "Abrechnung", "Wer wem wie viel schuldet") { ui.nav.navigate(Routes.SETTLEMENT) }
+                }
             }
             item {
                 SectionTitle("Deine Daten", Modifier.padding(top = 10.dp))
@@ -144,7 +157,7 @@ fun SettingsScreen(ui: Ui, data: AppData) {
                     ActionRow(R.drawable.ic_upload, "Sicherung einspielen", "Ergänzt deine Daten, die jeweils neuere Änderung gilt", import)
                 }
                 Text(
-                    "Deine Daten liegen nur auf deinen eigenen Geräten. Speichere ab und zu eine Sicherung, bis der Server das übernimmt.",
+                    backupNote(Feature.BACKUP in data, backup),
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -172,6 +185,20 @@ fun ActionRow(icon: Int, title: String, text: String, onClick: () -> Unit) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+private val BACKUP_TIME = DateTimeFormatter.ofPattern("d.M.yyyy, HH:mm")
+private val BACKUP_PLACE = if (Build.VERSION.SDK_INT >= 29) "im Ordner Download/Hamstern" else "im Ordner der App. Wird Hamstern gelöscht, ist sie weg. Speichere deshalb ab und zu selbst eine"
+
+private fun backupNote(on: Boolean, state: BackupState): String {
+    val base = "Deine Daten liegen nur auf deinen eigenen Geräten. "
+    val last = state.lastAt?.let { "Letzte automatische Sicherung: ${BACKUP_TIME.format(it.atZone(ZoneId.systemDefault()))}, $BACKUP_PLACE." }
+    return base + when {
+        !on -> "Die automatische Sicherung ist aus. Speichere ab und zu selbst eine."
+        state.failed -> "Die letzte automatische Sicherung hat nicht geklappt. Ist der Speicher voll? ${last.orEmpty()}".trim()
+        last != null -> last
+        else -> "Gesichert wird von selbst, sobald du die App verlässt, $BACKUP_PLACE."
     }
 }
 

@@ -17,12 +17,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,7 +35,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
+import app.hamstern.data.ItemWithRefs
+import app.hamstern.data.Place
+import app.hamstern.data.Placement
 import app.hamstern.domain.Fit
+import app.hamstern.domain.cheaperThan
 import app.hamstern.domain.fit
 import app.hamstern.domain.fromOtherShop
 import app.hamstern.domain.isShown
@@ -46,11 +53,12 @@ import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.IconTile
 import app.hamstern.ui.components.ItemRow
+import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.categoryIcon
 import app.hamstern.ui.components.tintFor
-import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.lists.MoveSheet
-import androidx.compose.material3.Surface
+import app.hamstern.ui.lists.NotFoundSheet
+import app.hamstern.ui.receipt.leaveShopping
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,19 +70,19 @@ fun ShopScreen(ui: Ui, data: AppData) {
         return
     }
     var moving by rememberSaveable { mutableStateOf<String?>(null) }
+    var missing by remember { mutableStateOf<Placement?>(null) }
     var filtering by rememberSaveable { mutableStateOf(false) }
 
     val chain = data.chain(session.chainId)
     val store = data.store(session.storeId)
     val filter = data.shoppingFilter(session.chainId, session.categoryIds)
-    val byFit = data.openItems.groupBy { fit(it, filter, data.tree) }
+    val byFit = data.openItems.filter { it.item.id !in session.notFound }.groupBy { fit(it, filter, data.tree) }
     val shown = byFit.filterKeys { it.isShown || (session.showUnknown && it == Fit.UNKNOWN_HERE) }
     val open = shown.values.flatten()
     val fitOf = shown.flatMap { (fit, rows) -> rows.map { it.item.id to fit } }.toMap()
-    val inCart = data.items.filter { it.item.checked && (it.item.checkedAt ?: session.startedAt) >= session.startedAt && it.item.checkedAt != null }
-        .sortedByDescending { it.item.checkedAt }
+    val inCart = data.cart(session)
 
-    val layout = store?.let { data.layout(it.id) }
+    val layout = store?.takeIf { Feature.ROUTE in data }?.let { data.layout(it.id) }
     // Erst sortieren, wenn der Laufweg bekannt ist. Sonst würde die Liste schon beim Aufnehmen umspringen.
     val routeKnown = layout != null && (layout.walkCount > 0 || data.isCustomized(store.id))
     val sections = if (layout != null && routeKnown) sectionsByLayout(open, layout, data.tree) else sectionsByCategory(open, data.tree)
@@ -140,7 +148,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
                                 Fit.ALSO_HERE -> "gab es hier auch schon"
                                 Fit.SIMILAR_HERE -> "Ähnliches gab es hier schon"
                                 Fit.UNKNOWN_HERE -> "hier noch nie gekauft"
-                                else -> null
+                                else -> cheaperHint(data, row, chain?.id)
                             },
                         )
                     }
@@ -158,7 +166,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
                     }
                 }
             }
-            hiddenNote(byFit)?.let { note ->
+            hiddenNote(byFit, data.openItems.count { it.item.id in session.notFound })?.let { note ->
                 item("hidden") {
                     Text(note, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -168,7 +176,8 @@ fun ShopScreen(ui: Ui, data: AppData) {
                     Text("Im Wagen", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge)
                 }
                 items(inCart, key = { it.item.id }) { row ->
-                    ItemRow(row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(), shopping = true, currentChainId = chain?.id, currentStoreId = store?.id, listName = data.occasionOf(row.item))
+                    ItemRow(row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(), shopping = true, currentChainId = chain?.id, currentStoreId = store?.id, listName = data.occasionOf(row.item),
+                        hint = row.item.checkedBy?.takeIf { it != data.meId }?.let(data::person)?.let { "von ${it.name} eingepackt" })
                 }
             }
         }
@@ -176,12 +185,25 @@ fun ShopScreen(ui: Ui, data: AppData) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
                 data.costs(open + inCart, chain?.id, store?.id).text?.let { Text("Voraussichtlich $it", style = MaterialTheme.typography.titleMedium) }
-                MainButton("Einkauf fertig", { ui.nav.navigate(Routes.receiptSource(ending = true)) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_check)
+                MainButton("Einkauf fertig", { if (Feature.PRICES in data) ui.nav.navigate(Routes.receiptSource(ending = true)) else ui.leaveShopping("Einkauf beendet") }, Modifier.fillMaxWidth(), icon = R.drawable.ic_check)
             }
         }
     }
 
-    moving?.let { MoveSheet(ui, data, it) { moving = null } }
+    moving?.let { id ->
+        val row = data.items.firstOrNull { it.item.id == id }
+        val notFound = {
+            val rest = row?.let { data.placeOf(it).chainIds - setOfNotNull(chain?.id) }.orEmpty()
+            ui.run {
+                val before = notFound(id) ?: return@run
+                if (rest.isEmpty()) missing = before
+                else ui.message("${row?.item?.name} steht weiter bei ${data.describe(Place(chainIds = rest))}", "Rückgängig") { undoNotFound(before) }
+            }
+            Unit
+        }
+        MoveSheet(ui, data, id, notFound.takeIf { Feature.NOT_FOUND in data }) { moving = null }
+    }
+    missing?.let { NotFoundSheet(ui, data, it, chain?.id) { missing = null } }
     if (filtering) {
         ModalBottomSheet({ filtering = false }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 32.dp), Arrangement.spacedBy(8.dp)) {
@@ -192,10 +214,18 @@ fun ShopScreen(ui: Ui, data: AppData) {
     }
 }
 
+/** Steht auch bei einem anderen Laden und war dort zuletzt billiger. */
+private fun cheaperHint(data: AppData, row: ItemWithRefs, chainId: String?): String? {
+    if (chainId == null || Feature.CHEAPEST !in data || row.chainIds.size < 2) return null
+    val offer = data.prices.cheaperThan(chainId, row.item.productId, row.item.name)?.takeIf { it.chainId in row.chainIds } ?: return null
+    return "bei ${data.chain(offer.chainId)?.name} zuletzt günstiger: ${offer.text}"
+}
+
 /** Nichts stillschweigend verstecken: sagen, was hier fehlt und warum. */
-private fun hiddenNote(byFit: Map<Fit, List<*>>): String? {
+private fun hiddenNote(byFit: Map<Fit, List<*>>, notFound: Int): String? {
     val parts = listOfNotNull(
-        byFit[Fit.ONLY_ELSEWHERE]?.size?.let { "$it nur in anderen Läden" },
+        notFound.takeIf { it > 0 }?.let { "$it heute nicht bekommen" },
+        byFit[Fit.ONLY_ELSEWHERE]?.size?.let { "$it für andere Läden" },
         byFit[Fit.NOT_IN_RANGE]?.size?.let { "$it hier nicht im Sortiment" },
         byFit[Fit.FILTERED]?.size?.let { "$it durch den Filter" },
     )

@@ -1,6 +1,11 @@
 package app.hamstern.ui.lists
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,8 +37,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
 import app.hamstern.data.Place
+import app.hamstern.data.Placement
 import app.hamstern.data.isOccasion
+import app.hamstern.domain.compare
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.Ic
@@ -56,14 +65,14 @@ fun PlacePicker(data: AppData, place: Place, onNewOccasion: () -> Unit, onChange
                 Text("Steht auf jeder dieser Listen. Einmal abgehakt, ist er überall erledigt.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Column {
+        if (Feature.OCCASIONS in data || data.lists.any { it.isOccasion }) Column {
             Text("Für einen Anlass sammeln", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 data.lists.filter { it.isOccasion }.forEach { l ->
                     val on = l.id == place.occasionId
                     ToggleChip(l.name, on, { onChange(place.copy(occasionId = if (on) null else l.id)) }, icon = R.drawable.ic_list_check)
                 }
-                ToggleChip("Neuer Anlass", false, onNewOccasion, icon = R.drawable.ic_plus)
+                if (Feature.OCCASIONS in data) ToggleChip("Neuer Anlass", false, onNewOccasion, icon = R.drawable.ic_plus)
             }
         }
     }
@@ -74,7 +83,14 @@ val PlaceSaver = listSaver<Place, String>({ listOf(it.occasionId.orEmpty()) + it
 /** Wohin mit einem Artikel? Öffnet sich über die drei Punkte und beim Wischen, überall mit denselben Zielen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MoveSheet(ui: Ui, data: AppData, itemId: String, onDismiss: () -> Unit) {
+fun MoveSheet(
+    ui: Ui,
+    data: AppData,
+    itemId: String,
+    /** Nur beim Einkaufen: der Artikel ist hier nicht zu bekommen. */
+    onNotFound: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     val row = data.items.firstOrNull { it.item.id == itemId }
     if (row == null) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -93,7 +109,12 @@ fun MoveSheet(ui: Ui, data: AppData, itemId: String, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp), Arrangement.spacedBy(12.dp)) {
             Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            if (onNotFound != null) {
+                MainButton("Gab's hier nicht", { onDismiss(); onNotFound() }, Modifier.fillMaxWidth(), icon = R.drawable.ic_shopping_cart_off)
+                HorizontalDivider()
+            }
             PlacePicker(data, place, { creating = true }) { place = it }
+            OfferComparison(data, row.item.productId, name)
             MainButton(if (place.isEmpty && !current.isEmpty) "Zurück zu „Noch zu verteilen“" else "Übernehmen", {
                 onDismiss()
                 val target = place
@@ -127,5 +148,65 @@ private fun Action(icon: Int, text: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Ic(icon, null)
         Text(text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** Was der Artikel zuletzt in den Läden gekostet hat, günstigster zuerst. Erst ab zwei Läden gibt es etwas zu vergleichen. */
+@Composable
+fun OfferComparison(data: AppData, productId: String?, name: String) {
+    if (Feature.CHEAPEST !in data) return
+    val offers = data.prices.compare(productId, name).filter { data.chain(it.chainId) != null }
+    if (offers.size < 2) return
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Ic(R.drawable.ic_tag, null, tint = MaterialTheme.colorScheme.tertiary)
+        Column {
+            val tied = offers.first().cents == offers.last().cents
+            Text(if (tied) "Überall gleich teuer" else "Zuletzt am günstigsten bei ${data.chain(offers.first().chainId)?.name}", style = MaterialTheme.typography.titleSmall)
+            Text(
+                offers.joinToString(" · ") { "${data.chain(it.chainId)?.name} ${it.text}" },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Ausverkauft, und für keinen anderen Laden notiert: Wo dann? Bekannte Läden stehen oben. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotFoundSheet(ui: Ui, data: AppData, before: Placement, hereId: String?, onDismiss: () -> Unit) {
+    val row = data.items.firstOrNull { it.item.id == before.itemId } ?: return
+    val name = row.item.name
+    val offers = data.prices.compare(row.item.productId, name).associateBy { it.chainId }
+    val shops = data.chains.filter { it.id != hereId }
+        .map { it to data.shoppingFilter(it.id).known.same(row.item) }
+        .sortedWith(compareBy({ !it.second }, { offers[it.first.id]?.cents ?: Int.MAX_VALUE }))
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            Text("$name woanders kaufen?", Modifier.semantics { heading() }.padding(bottom = 8.dp), style = MaterialTheme.typography.titleLarge)
+            shops.forEach { (shop, known) ->
+                val offer = offers[shop.id]?.takeIf { Feature.CHEAPEST in data }
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        onDismiss()
+                        ui.run {
+                            assign(listOf(before.itemId), Place(data.placeOf(row).occasionId, setOf(shop.id)))
+                            ui.message("$name jetzt bei ${shop.name}", "Rückgängig") { undoNotFound(before) }
+                        }
+                    }.heightIn(min = 56.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(14.dp).background(Color(shop.chain.color), CircleShape))
+                    Text(shop.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        listOfNotNull("gab es dort schon".takeIf { known }, offer?.let { "zuletzt ${it.text}" }).joinToString(", "),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            TextButton({
+                onDismiss()
+                ui.message("$name bleibt auf der Liste", "Rückgängig") { undoNotFound(before) }
+            }) { Text("Später entscheiden") }
+        }
     }
 }

@@ -45,38 +45,44 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.hamstern.HamsternApp
 import app.hamstern.R
-import app.hamstern.sync.LanSync
-import app.hamstern.ui.sync.IncomingFile
-import app.hamstern.ui.sync.SyncScanScreen
-import app.hamstern.ui.sync.SyncScreen
 import app.hamstern.data.AppData
 import app.hamstern.data.Repository
+import app.hamstern.receipt.ReceiptReader
+import app.hamstern.sync.LanSync
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.lists.DistributeScreen
 import app.hamstern.ui.lists.HomeScreen
 import app.hamstern.ui.lists.ItemScreen
 import app.hamstern.ui.lists.ListScreen
-import app.hamstern.ui.scan.ScanScreen
-import app.hamstern.ui.settings.LicensesScreen
-import app.hamstern.ui.settings.SettingsScreen
-import app.hamstern.ui.settings.WelcomeScreen
-import app.hamstern.ui.shop.ShopScreen
-import app.hamstern.ui.shop.ShopStartScreen
-import app.hamstern.receipt.ReceiptReader
 import app.hamstern.ui.receipt.ManualPricesScreen
 import app.hamstern.ui.receipt.ReceiptCameraScreen
 import app.hamstern.ui.receipt.ReceiptScreen
 import app.hamstern.ui.receipt.ReceiptSourceScreen
+import app.hamstern.ui.scan.ScanScreen
+import app.hamstern.ui.settings.FeaturesScreen
+import app.hamstern.ui.settings.LicensesScreen
+import app.hamstern.ui.settings.SettingsScreen
+import app.hamstern.ui.settings.SettlementScreen
+import app.hamstern.ui.settings.WelcomeScreen
+import app.hamstern.ui.shop.ShopScreen
+import app.hamstern.ui.shop.ShopStartScreen
 import app.hamstern.ui.stores.AssortmentScreen
 import app.hamstern.ui.stores.ChainScreen
 import app.hamstern.ui.stores.LayoutScreen
 import app.hamstern.ui.stores.StoresScreen
+import app.hamstern.ui.sync.IncomingFile
+import app.hamstern.ui.sync.SyncScanScreen
+import app.hamstern.ui.sync.SyncScreen
+import app.hamstern.ui.templates.TemplateEditScreen
+import app.hamstern.ui.templates.TemplateScreen
+import app.hamstern.ui.templates.TemplatesScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Was jeder Bildschirm braucht. Schreibvorgänge laufen im App-Scope und überleben das Verlassen des Bildschirms. */
-class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader) {
+class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader, val focusEntry: MutableStateFlow<Boolean>) {
     fun run(block: suspend Repository.() -> Unit): Job = scope.launch { repo.block() }
 
     fun message(text: String, action: String? = null, onAction: suspend Repository.() -> Unit = {}) {
@@ -110,6 +116,12 @@ object Routes {
     fun receiptCamera(ending: Boolean) = "receipt-camera/$ending"
     fun receipt(ending: Boolean) = "receipt/$ending"
     const val PRICES = "prices"
+    const val FEATURES = "features"
+    const val SETTLEMENT = "settlement"
+    const val TEMPLATES = "templates"
+    fun template(id: String) = "template/$id"
+    /** [fromList]: Neue Vorlage aus den Artikeln dieser Liste. */
+    fun templateEdit(id: String?, fromList: String? = null) = "template-edit/${id ?: "new"}/${fromList ?: "none"}"
     fun assortment(chainId: String) = "assortment/$chainId"
     fun layout(storeId: String) = "layout/$storeId"
 }
@@ -128,7 +140,7 @@ fun HamsternRoot(app: HamsternApp) {
     val data by repo.data.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
-    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar, app.receipts) }
+    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar, app.receipts, app.focusEntry) }
     val current = data
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -138,8 +150,21 @@ fun HamsternRoot(app: HamsternApp) {
             else -> {
                 Main(ui, current)
                 IncomingFile(ui, app.incoming)
+                OpenRequest(ui, app.openShop)
             }
         }
+    }
+}
+
+/** Knöpfe des Widgets. */
+@Composable
+private fun OpenRequest(ui: Ui, openShop: MutableStateFlow<Boolean?>) {
+    val shop = openShop.collectAsStateWithLifecycle().value ?: return
+    LaunchedEffect(shop) {
+        openShop.value = null
+        ui.nav.popBackStack(Routes.HOME, false)
+        if (!shop) ui.focusEntry.value = true
+        else ui.nav.navigate(if (ui.repo.preferences.session.value != null) Routes.SHOP else Routes.SHOP_START) { launchSingleTop = true }
     }
 }
 
@@ -201,6 +226,11 @@ private fun Main(ui: Ui, data: AppData) {
                 composable("receipt-source/{ending}") { ReceiptSourceScreen(ui, data, it.arguments?.getString("ending") == "true") }
                 composable("receipt-camera/{ending}") { ReceiptCameraScreen(ui, it.arguments?.getString("ending") == "true") }
                 composable("receipt/{ending}") { ReceiptScreen(ui, data, it.arguments?.getString("ending") == "true") }
+                composable(Routes.FEATURES) { FeaturesScreen(ui, data) }
+                composable(Routes.SETTLEMENT) { SettlementScreen(ui, data) }
+                composable(Routes.TEMPLATES) { TemplatesScreen(ui, data) }
+                composable("template/{id}") { TemplateScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
+                composable("template-edit/{id}/{list}") { TemplateEditScreen(ui, data, it.arguments?.getString("id").orEmpty(), it.arguments?.getString("list").orEmpty()) }
                 composable(Routes.PRICES) { ManualPricesScreen(ui, data) }
                 composable("layout/{id}") { LayoutScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
             }

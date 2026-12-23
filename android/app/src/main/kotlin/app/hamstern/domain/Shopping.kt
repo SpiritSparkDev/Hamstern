@@ -12,6 +12,8 @@ data class ShoppingFilter(
     /** Grobe oder mittlere Kategorien; leer = alles. */
     val categoryIds: Set<String> = emptySet(),
     val known: KnownHere = KnownHere(),
+    /** Auch Artikel anbieten, die für einen anderen Laden notiert sind. */
+    val otherShops: Boolean = true,
 )
 
 /** Was es bei einer Kette laut früheren Listen und Einkäufen gibt. */
@@ -45,7 +47,7 @@ enum class Fit {
     /** Für einen anderen Laden notiert, und ob es das hier gibt, ist nicht bekannt. */
     UNKNOWN_HERE,
 
-    /** Nur bei einer anderen Kette kaufen. */
+    /** Nur bei einer anderen Kette kaufen, oder Artikel anderer Läden sind abgeschaltet. */
     ONLY_ELSEWHERE,
 
     /** Diese Kette führt die Warengruppe nicht. */
@@ -62,7 +64,7 @@ fun fit(item: ItemWithRefs, filter: ShoppingFilter, tree: CategoryTree): Fit {
     val chain = filter.chain ?: return Fit.AVAILABLE
     val noted = item.chainIds
     if (chain.id in noted) return Fit.NOTED_HERE
-    if (item.item.onlyAtChain && noted.isNotEmpty()) return Fit.ONLY_ELSEWHERE
+    if (noted.isNotEmpty() && (item.item.onlyAtChain || !filter.otherShops)) return Fit.ONLY_ELSEWHERE
 
     if (filter.known.same(item.item)) return if (noted.isEmpty()) Fit.AVAILABLE else Fit.ALSO_HERE
     if (noted.isNotEmpty()) {

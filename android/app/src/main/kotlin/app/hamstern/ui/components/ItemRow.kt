@@ -1,7 +1,7 @@
 package app.hamstern.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -45,12 +45,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Feature
 import app.hamstern.data.ItemWithRefs
 import app.hamstern.domain.formatCents
 import app.hamstern.domain.formatQuantity
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** Ein Artikel. Der Haken ist ein eigenes, großes Ziel; der Rest öffnet die Details. */
 @Composable
@@ -128,7 +129,7 @@ private fun RowContent(
 ) {
     val item = row.item
     val chains = data.chains.filter { it.id in row.chainIds && it.id != currentChainId }
-    val people = row.requesterIds.mapNotNull(data::person)
+    val people = if (Feature.REQUESTERS in data) row.requesterIds.mapNotNull(data::person) else emptyList()
     val adder = data.person(item.addedBy)?.takeIf { it.id != data.meId }
     val rowModifier = if (shopping) {
         Modifier.toggleable(item.checked, role = Role.Checkbox, onValueChange = onCheckedChange)

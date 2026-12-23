@@ -8,11 +8,24 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import app.hamstern.data.Feature
 import app.hamstern.data.ImportException
 import app.hamstern.data.Links
 import app.hamstern.data.Peer
 import app.hamstern.data.Person
 import app.hamstern.data.Repository
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.time.Instant
+import java.util.Base64
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -38,18 +51,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.io.IOException
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.NetworkInterface
-import java.net.ServerSocket
-import java.net.Socket
-import java.time.Instant
-import java.util.Base64
-import kotlin.coroutines.resume
 
 private const val TAG = "LanSync"
 private const val SERVICE_TYPE = "_hamstern._tcp"
@@ -116,7 +117,7 @@ class LanSync(private val context: Context, private val repo: Repository, privat
     fun start() {
         if (running?.isActive == true) return
         running = scope.launch {
-            combine(links, offered) { l, o -> l.keys.isNotEmpty() || o != null }.distinctUntilChanged().collectLatest { needed ->
+            combine(links, offered, repo.preferences.features) { l, o, on -> Feature.SYNC in on && (l.keys.isNotEmpty() || o != null) }.distinctUntilChanged().collectLatest { needed ->
                 // Ohne Kopplung bleibt das Netz unberührt.
                 if (needed) serving.withLock { serve() }
             }

@@ -16,13 +16,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
-    version = 4,
+    version = 5,
     entities = [
         Person::class, Household::class, HouseholdMember::class,
         Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
         ShoppingList::class, Item::class, ItemChain::class, ItemRequester::class,
         Store::class, StoreZone::class, Walk::class, WalkEvent::class,
         StoreLayout::class, LayoutZone::class, Receipt::class, Price::class,
+        ShoppingTrip::class, Template::class, TemplateItem::class, Payment::class,
     ],
 )
 @TypeConverters(Converters::class)
@@ -32,7 +33,30 @@ abstract class HamsternDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): HamsternDb =
-            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+
+        /** Laufende Einkäufe, Vorlagen und Abrechnung. */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE receipt ADD COLUMN other_cents INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE shopping_trip (id TEXT NOT NULL PRIMARY KEY, person_id TEXT, chain_id TEXT, store_id TEXT, started_at INTEGER NOT NULL, " +
+                        "ended_at INTEGER, updated_at INTEGER NOT NULL, deleted_at INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE TABLE template (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, servings INTEGER NOT NULL, visibility TEXT NOT NULL, " +
+                        "created_by TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE TABLE template_item (template_id TEXT NOT NULL, position INTEGER NOT NULL, name TEXT NOT NULL, quantity REAL, unit TEXT, " +
+                        "PRIMARY KEY(template_id, position))",
+                )
+                db.execSQL(
+                    "CREATE TABLE payment (id TEXT NOT NULL PRIMARY KEY, from_person_id TEXT NOT NULL, to_person_id TEXT NOT NULL, amount_cents INTEGER NOT NULL, " +
+                        "paid_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)",
+                )
+            }
+        }
 
         /** Kassenzettel und Preise. */
         private val MIGRATION_3_4 = object : Migration(3, 4) {
@@ -95,6 +119,20 @@ interface HamsternDao {
 
     // Einzelabfragen
     @Query("SELECT * FROM price WHERE deleted_at IS NULL ORDER BY observed_at") fun prices(): Flow<List<Price>>
+    @Query("SELECT * FROM receipt WHERE deleted_at IS NULL ORDER BY purchased_at DESC") fun receipts(): Flow<List<Receipt>>
+    @Query("SELECT * FROM receipt WHERE id = :id") suspend fun receipt(id: String): Receipt?
+    @Query("SELECT * FROM price WHERE receipt_id = :receiptId") suspend fun pricesOf(receiptId: String): List<Price>
+    @Query("SELECT * FROM shopping_trip WHERE ended_at IS NULL AND deleted_at IS NULL ORDER BY started_at DESC") fun openTrips(): Flow<List<ShoppingTrip>>
+    @Query("SELECT * FROM shopping_trip WHERE id = :id") suspend fun trip(id: String): ShoppingTrip?
+    @Transaction
+    @Query("SELECT * FROM template WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun templates(): Flow<List<TemplateWithItems>>
+    @Query("SELECT * FROM template WHERE id = :id") suspend fun template(id: String): Template?
+    @Query("SELECT * FROM payment WHERE deleted_at IS NULL ORDER BY paid_at DESC") fun payments(): Flow<List<Payment>>
+    @Query("SELECT * FROM household_member") fun members(): Flow<List<HouseholdMember>>
+    @Query("SELECT * FROM payment WHERE id = :id") suspend fun payment(id: String): Payment?
+    // Auch von gelöschten Artikeln: Wer sie wollte, zählt für die Abrechnung weiter.
+    @Query("SELECT * FROM item_requester") fun requesters(): Flow<List<ItemRequester>>
+    @Query("SELECT i.id FROM item i JOIN shopping_list l ON l.id = i.list_id WHERE l.visibility = 'private'") fun privateItems(): Flow<List<String>>
     @Query("SELECT * FROM price WHERE id = :id") suspend fun price(id: String): Price?
     @Query("SELECT COUNT(*) FROM receipt WHERE deleted_at IS NULL AND purchased_at = :at AND total_cents = :total AND chain_id IS :chainId")
     suspend fun countReceipts(chainId: String?, at: java.time.Instant, total: Int): Int
@@ -134,6 +172,12 @@ interface HamsternDao {
     @Upsert suspend fun put(row: StoreLayout)
     @Upsert suspend fun put(row: Receipt)
     @Upsert suspend fun put(row: Price)
+    @Upsert suspend fun put(row: ShoppingTrip)
+    @Upsert suspend fun put(row: Template)
+    @Upsert suspend fun put(row: Payment)
+    @Insert suspend fun insertTemplateItems(rows: List<TemplateItem>)
+    @Query("DELETE FROM template_item WHERE template_id = :templateId") suspend fun clearTemplateItems(templateId: String)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun seedTemplate(row: Template): Long
 
     @Insert suspend fun insertChainCategories(rows: List<ChainCategory>)
     @Query("DELETE FROM chain_category WHERE chain_id = :chainId") suspend fun clearChainCategories(chainId: String)
@@ -176,6 +220,10 @@ interface TransferDao {
 
     @Query("SELECT * FROM receipt") suspend fun receipts(): List<Receipt>
     @Query("SELECT * FROM price") suspend fun prices(): List<Price>
+    @Query("SELECT * FROM shopping_trip") suspend fun trips(): List<ShoppingTrip>
+    @Query("SELECT * FROM template") suspend fun templates(): List<Template>
+    @Query("SELECT * FROM template_item") suspend fun templateItems(): List<TemplateItem>
+    @Query("SELECT * FROM payment") suspend fun payments(): List<Payment>
     @Upsert suspend fun putPersons(rows: List<Person>)
     @Upsert suspend fun putHouseholds(rows: List<Household>)
     @Upsert suspend fun putHouseholdMembers(rows: List<HouseholdMember>)
@@ -192,6 +240,10 @@ interface TransferDao {
     @Upsert suspend fun putZones(rows: List<StoreZone>)
     @Upsert suspend fun putWalks(rows: List<Walk>)
     @Upsert suspend fun putWalkEvents(rows: List<WalkEvent>)
+    @Upsert suspend fun putTrips(rows: List<ShoppingTrip>)
+    @Upsert suspend fun putTemplates(rows: List<Template>)
+    @Upsert suspend fun putTemplateItems(rows: List<TemplateItem>)
+    @Upsert suspend fun putPayments(rows: List<Payment>)
     @Upsert suspend fun putReceipts(rows: List<Receipt>)
     @Upsert suspend fun putPrices(rows: List<Price>)
     @Upsert suspend fun putLayouts(rows: List<StoreLayout>)

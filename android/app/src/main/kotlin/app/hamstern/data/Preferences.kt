@@ -20,6 +20,9 @@ data class ShoppingSession(
     val visitedStopovers: Set<String> = emptySet(),
     /** Auch zeigen, was für andere Läden notiert ist und hier noch nie gekauft wurde. */
     val showUnknown: Boolean = false,
+    val tripId: String? = null,
+    /** Hier und heute nicht zu bekommen. */
+    val notFound: Set<String> = emptySet(),
 )
 
 /** Gekoppelte Geräte. Jeder Schlüssel gilt für alle, die denselben QR-Code gescannt haben. */
@@ -68,7 +71,49 @@ class Preferences(context: Context) {
         _links.value = links
     }
 
+    private val _off = MutableStateFlow(
+        prefs.getStringSet(OFF, null).orEmpty().mapNotNullTo(mutableSetOf<Feature>()) { name -> Feature.entries.firstOrNull { it.name == name } }.toSet(),
+    )
+
+    /** Abgeschaltete Funktionen. Gespeichert wird, was aus ist, damit neue Funktionen von selbst an sind. */
+    val off: StateFlow<Set<Feature>> = _off
+    private val _features = MutableStateFlow(activeFeatures(_off.value))
+    val features: StateFlow<Set<Feature>> = _features
+
+    fun setFeatures(changed: Collection<Feature>, on: Boolean) {
+        val off = if (on) _off.value - changed.toSet() else _off.value + changed
+        prefs.edit { putStringSet(OFF, off.mapTo(mutableSetOf()) { it.name }) }
+        _off.value = off
+        _features.value = activeFeatures(off)
+    }
+
+    private val _snoozed = MutableStateFlow(
+        prefs.getString(SNOOZED, null)?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty(),
+    )
+
+    /** Weggewischte Vorschläge: normalisierter Name und der Tag (epoch day), ab dem sie wiederkommen dürfen. */
+    val snoozed: StateFlow<Map<String, Long>> = _snoozed
+
+    fun snooze(key: String, untilDay: Long?) {
+        val all = if (untilDay == null) _snoozed.value - key else _snoozed.value + (key to untilDay)
+        prefs.edit { putString(SNOOZED, json.encodeToString(all)) }
+        _snoozed.value = all
+    }
+
+    private val _backup = MutableStateFlow(
+        prefs.getString(BACKUP, null)?.let { runCatching { json.decodeFromString<BackupState>(it) }.getOrNull() } ?: BackupState(),
+    )
+    val backup: StateFlow<BackupState> = _backup
+
+    fun setBackup(state: BackupState) {
+        prefs.edit { putString(BACKUP, json.encodeToString(state)) }
+        _backup.value = state
+    }
+
     private companion object {
+        const val OFF = "features_off"
+        const val SNOOZED = "snoozed"
+        const val BACKUP = "backup"
         const val LINKS = "links"
         const val ME = "me_id"
         const val SESSION = "session"

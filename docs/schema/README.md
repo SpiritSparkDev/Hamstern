@@ -35,7 +35,7 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
 - **Konflikte:** Pro Zeile gewinnt das jüngste `updated_at`. Startdaten tragen ein festes altes Datum, jede echte
   Änderung schlägt sie also.
 - **Löschen** setzt nur `deleted_at`, damit andere Geräte es mitbekommen.
-- **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`)
+- **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`, `template_item`)
   gehören zu ihrer Elternzeile und werden mit ihr zusammen ersetzt. `household_member` wird nur ergänzt.
 - **Doppeltes zusammenlegen:** Bringen zwei Geräte je einen Haushalt, einen Topf oder eine gleichnamige Laden-Liste mit,
   bleibt der Haushalt mit der kleinsten ID und die älteste Liste. So kommen alle Geräte zum selben Ergebnis.
@@ -59,4 +59,10 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
   Zettels werden nicht aufbewahrt.
 - **Listen für Anlässe** sind gewöhnliche Listen ohne `default_chain_id`. Wo ein Artikel daraus gekauft wird, steht in
   `item_chain`.
+- **`shopping_trip`** hält fest, wer gerade wo einkauft. Offene Einträge, die älter als vier Stunden sind, gelten als vergessen.
+- **`template` und `template_item`** sind Vorlagen und Rezepte. Die drei Beispiele haben wie der Startkatalog feste IDs.
+- **`payment` statt eines Kontostands.** Wer wem etwas schuldet, folgt aus `receipt` (`person_id` hat bezahlt, `other_cents`
+  zählt für alle), `price`, `item_requester.share` und `payment`. Von Hand eingetragene Preise nach einem Einkauf bilden
+  einen `receipt` mit `source = 'manual'`. Vor `household_member.joined_at` zahlt niemand mit.
+- **Kein Eintrag für abgeschaltete Funktionen und Sicherungen.** Das sind Einstellungen des Geräts.
 - `list_member` und `invite` gibt es nur auf dem Server.
