@@ -7,7 +7,7 @@ Mindestens Android 8.0.
 ## Was schon geht
 
 - Erst alles in einen gemeinsamen Topf eintippen, danach auf Läden und Listen verteilen
-- Eine Liste pro Laden, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
+- Eine Liste pro Laden im Tab „Läden“, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
 - Rund 380 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“
 - Einkaufen: Kette oder Filiale wählen, nach Kategorie filtern. Was auf der Liste eines anderen Ladens steht, es hier

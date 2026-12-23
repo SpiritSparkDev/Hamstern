@@ -70,6 +70,9 @@ class AppData(
         items.filter { it.item.listId != inbox?.id }.associate { normalize(it.item.name) to placeOf(it) }
     }
 
+    /** Listen, die zu einem Laden gehören. Alle anderen sind für Anlässe. */
+    val shopLists: List<ShoppingList> = lists.filter { l -> chains.any { it.id == l.defaultChainId } }
+
     fun placeOf(row: ItemWithRefs) =
         Place(row.item.listId.takeIf { it in occasionIds }, row.chainIds + setOfNotNull(lists.firstOrNull { it.id == row.item.listId }?.defaultChainId))
 

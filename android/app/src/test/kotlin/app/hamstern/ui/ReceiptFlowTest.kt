@@ -134,7 +134,7 @@ class ReceiptFlowTest {
         waitFor("Brot jetzt bei Silvester (Rewe)")
         shot("32-anlass")
         tapIcon("Zurück")
-        waitFor("Deine Läden")
+        waitFor("Für Anlässe")
         shot("33-start-mit-anlass")
 
         tap("Einkaufen")
@@ -156,7 +156,7 @@ class ReceiptFlowTest {
         rule.onNodeWithContentDescription("Preis für Brot").performTextInput("2,5")
         shot("36-preise-eintragen")
         tap("2 Preise speichern")
-        waitFor("Deine Läden")
+        waitFor("Für Anlässe")
 
         // Beim nächsten Mal sind die Kosten bekannt
         add("Milch")
@@ -221,6 +221,7 @@ class ReceiptFlowTest {
         waitFor("3 Preise gespeichert")
 
         tap("Läden")
+        tap("Läden verwalten")
         waitFor("Sortiment und Preise (3)")
         scrollTo("Sortiment und Preise (3)")
         shot("42-laeden")

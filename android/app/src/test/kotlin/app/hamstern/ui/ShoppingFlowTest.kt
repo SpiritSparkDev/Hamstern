@@ -124,6 +124,8 @@ class ShoppingFlowTest {
         rule.onNode(hasSetTextAction()).performImeAction()
         waitFor("Brot steht schon auf „Wocheneinkauf“")
 
+        tap("Läden")
+        waitFor("Läden verwalten")
         tap("Rewe")
         waitFor("Rewe Bio Joghurt")
         // Nur bei Rewe, auf Wunsch von Mia
@@ -141,7 +143,10 @@ class ShoppingFlowTest {
         shot("09-liste-mit-kette")
         tapIcon("Zurück")
 
-        waitFor("Deine Läden")
+        waitFor("Läden verwalten")
+        shot("10-laeden")
+        tap("Listen")
+        waitFor("Für Anlässe")
         shot("10-start")
 
         // Erster Einkauf mit Aufnahme
@@ -171,7 +176,7 @@ class ShoppingFlowTest {
         tap("Einkauf fertig")
         waitFor("Kassenzettel fotografieren")
         tap("Ohne Kassenzettel beenden")
-        waitFor("Deine Läden")
+        waitFor("Für Anlässe")
         waitFor("Laufweg gespeichert")
 
         // Brot und Äpfel kennt die App schon, also mit einem Tipp verteilt
@@ -200,6 +205,8 @@ class ShoppingFlowTest {
 
         // Der Joghurt ist nur bei Rewe zu haben. Ohne diese Einschränkung wäre er hier farbig markiert.
         tapIcon("Zurück")
+        tap("Läden")
+        waitFor("Läden verwalten")
         tap("Rewe")
         tap("Rewe Bio Joghurt")
         rule.onNodeWithText("Nur dort kaufen").performScrollTo().performClick()
@@ -227,6 +234,8 @@ class ShoppingFlowTest {
         type("Wie heißt du?", "André")
         tap("Loslegen")
         tap("Läden")
+        waitFor("Noch keine Laden-Liste")
+        tap("Läden verwalten")
         waitFor("Edeka")
         rule.onAllNodesWithText("Filiale").onFirst().performClick()
         waitFor("Neue Filiale von")

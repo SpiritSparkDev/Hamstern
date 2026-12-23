@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -54,6 +56,7 @@ import app.hamstern.ui.lists.DistributeScreen
 import app.hamstern.ui.lists.HomeScreen
 import app.hamstern.ui.lists.ItemScreen
 import app.hamstern.ui.lists.ListScreen
+import app.hamstern.ui.lists.ShopListsScreen
 import app.hamstern.ui.receipt.ManualPricesScreen
 import app.hamstern.ui.receipt.ReceiptCameraScreen
 import app.hamstern.ui.receipt.ReceiptScreen
@@ -100,6 +103,7 @@ class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val
 object Routes {
     const val HOME = "home"
     const val STORES = "stores"
+    const val STORE_ADMIN = "store-admin"
     const val SETTINGS = "settings"
     const val LICENSES = "licenses"
     const val SYNC = "sync"
@@ -197,7 +201,11 @@ private fun Main(ui: Ui, data: AppData) {
                             NavigationBarItem(
                                 selected = route == tab.route,
                                 onClick = ::open,
-                                icon = { Ic(tab.icon, null) },
+                                icon = {
+                                    // Zeigt auf einen Blick, ob bei den Läden noch etwas ansteht.
+                                    val open = if (tab.route == Routes.STORES) data.shopLists.flatMap { data.itemsFor(it) }.filter { !it.item.checked }.distinctBy { it.item.id }.size else 0
+                                    BadgedBox({ if (open > 0) Badge { Text("$open") } }) { Ic(tab.icon, null) }
+                                },
                                 label = { Text(tab.label) },
                             )
                         }
@@ -210,7 +218,8 @@ private fun Main(ui: Ui, data: AppData) {
         ) { padding ->
             NavHost(nav, Routes.HOME, Modifier.padding(padding).consumeWindowInsets(padding)) {
                 composable(Routes.HOME) { HomeScreen(ui, data) }
-                composable(Routes.STORES) { StoresScreen(ui, data) }
+                composable(Routes.STORES) { ShopListsScreen(ui, data) }
+                composable(Routes.STORE_ADMIN) { StoresScreen(ui, data) }
                 composable(Routes.SETTINGS) { SettingsScreen(ui, data) }
                 composable(Routes.LICENSES) { LicensesScreen(ui) }
                 composable(Routes.SYNC) { SyncScreen(ui) }

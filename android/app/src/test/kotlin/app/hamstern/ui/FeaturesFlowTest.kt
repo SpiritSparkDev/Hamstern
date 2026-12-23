@@ -185,7 +185,7 @@ class FeaturesFlowTest {
         waitFor("Rewe 5,96 € pro kg")
         shot("58-guenstigster")
         runBlocking { app.repository.finishShopping() }
-        waitFor("Deine Läden")
+        waitFor("Für Anlässe")
 
         // Abschalten blendet aus, einschalten bringt alles zurück
         tapIcon("Einstellungen")

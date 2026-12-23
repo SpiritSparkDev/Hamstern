@@ -37,12 +37,14 @@ import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.ShoppingList
 import app.hamstern.data.Visibility
+import app.hamstern.data.joinNames
 import app.hamstern.domain.Due
 import app.hamstern.domain.dueItems
 import app.hamstern.domain.formatCents
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.ChainBadge
+import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.ItemRow
 import app.hamstern.ui.components.NameDialog
@@ -58,7 +60,7 @@ import java.time.LocalDate
 fun HomeScreen(ui: Ui, data: AppData) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var moving by rememberSaveable { mutableStateOf<String?>(null) }
-    val (shops, occasions) = data.lists.partition { data.chain(it.defaultChainId) != null }
+    val occasions = data.lists.filter { data.chain(it.defaultChainId) == null }
     val bought = data.items.filter { it.item.checked && it.item.listId == data.inbox?.id && it.item.checkedAt?.isAfter(Instant.now().minus(Duration.ofDays(1))) == true }
         .sortedByDescending { it.item.checkedAt }
 
@@ -90,7 +92,7 @@ fun HomeScreen(ui: Ui, data: AppData) {
                 }
                 if (data.undistributed.isEmpty()) {
                     Text(
-                        if (data.openItems.isEmpty()) "Tippe unten alles ein, was du brauchst. Danach verteilst du es auf die Läden." else "Alles verteilt. Was fehlt noch?",
+                        if (data.openItems.isEmpty()) "Tippe unten alles ein, was du brauchst. Danach verteilst du es auf die Läden." else "Alles verteilt. Was für welchen Laden ansteht, siehst du unter „Läden“.",
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
@@ -102,10 +104,6 @@ fun HomeScreen(ui: Ui, data: AppData) {
                         }
                     }
                 }
-            }
-            if (shops.isNotEmpty()) {
-                item { SectionTitle("Deine Läden", Modifier.padding(top = 10.dp)) }
-                items(shops, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
             }
             if (Feature.OCCASIONS in data || occasions.isNotEmpty()) item {
                 SectionTitle("Für Anlässe", Modifier.padding(top = 10.dp)) {
@@ -182,6 +180,23 @@ private fun DueSection(ui: Ui, due: List<Due>) {
                     }
                 }) { Ic(R.drawable.ic_plus, "${d.name} auf die Liste", tint = MaterialTheme.colorScheme.primary) }
             }
+        }
+    }
+}
+
+/** Der Tab „Läden“: eine Liste pro Laden. Wo noch etwas offen ist, steht oben. */
+@Composable
+fun ShopListsScreen(ui: Ui, data: AppData) {
+    val shops = data.shopLists.sortedBy { list -> data.itemsFor(list).none { !it.item.checked } }
+    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Läden", style = MaterialTheme.typography.headlineLarge) }
+        if (shops.isEmpty()) {
+            item { EmptyState(R.drawable.ic_building_store, "Noch keine Laden-Liste", "Sobald du einen Artikel einem Laden zuordnest, steht der Laden hier.") }
+        }
+        items(shops, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
+        item {
+            val parts = listOfNotNull("Filialen", "Laufwege".takeIf { Feature.ROUTE in data }, "Sortiment", "Preise".takeIf { Feature.PRICES in data })
+            Panel(Modifier.padding(top = 10.dp)) { ActionRow(R.drawable.ic_settings, "Läden verwalten", joinNames(parts)) { ui.nav.navigate(Routes.STORE_ADMIN) } }
         }
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -54,38 +53,37 @@ import app.hamstern.ui.settings.ActionRow
 fun StoresScreen(ui: Ui, data: AppData) {
     var addingTo by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Läden", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-                TextButton({ ui.nav.navigate(Routes.chain(null)) }) {
-                    Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
-                    Text("Neue Kette", Modifier.padding(start = 6.dp))
-                }
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        HamsternTopBar("Läden verwalten", ui::back) {
+            TextButton({ ui.nav.navigate(Routes.chain(null)) }) {
+                Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
+                Text("Neue Kette", Modifier.padding(start = 6.dp))
             }
         }
-        if (Feature.RECEIPTS in data) item {
-            Panel { ActionRow(R.drawable.ic_receipt, "Kassenzettel einlesen", "Übernimmt die Preise ins Sortiment des Ladens") { ui.nav.navigate(Routes.receiptSource(ending = false)) } }
-        }
-        items(data.chains, key = { it.id }) { chain ->
-            val assortment = data.assortment(chain.id)
-            Panel {
-                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        ChainBadge(chain.chain)
-                        Text("${chain.categoryIds.size} Bereiche", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (Feature.RECEIPTS in data) item {
+                Panel { ActionRow(R.drawable.ic_receipt, "Kassenzettel einlesen", "Übernimmt die Preise ins Sortiment des Ladens") { ui.nav.navigate(Routes.receiptSource(ending = false)) } }
+            }
+            items(data.chains, key = { it.id }) { chain ->
+                val assortment = data.assortment(chain.id)
+                Panel {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            ChainBadge(chain.chain)
+                            Text("${chain.categoryIds.size} Bereiche", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton({ ui.nav.navigate(Routes.chain(chain.id)) }) { Ic(R.drawable.ic_pencil, "${chain.name} bearbeiten", Modifier.size(20.dp)) }
                     }
-                    IconButton({ ui.nav.navigate(Routes.chain(chain.id)) }) { Ic(R.drawable.ic_pencil, "${chain.name} bearbeiten", Modifier.size(20.dp)) }
-                }
-                data.stores.filter { it.chainId == chain.id }.forEach { store -> StoreRow(data, store) { ui.nav.navigate(Routes.layout(store.id)) } }
-                Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
-                    TextButton({ addingTo = chain.id }) {
-                        Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
-                        Text("Filiale", Modifier.padding(start = 6.dp))
-                    }
-                    TextButton({ ui.nav.navigate(Routes.assortment(chain.id)) }) {
-                        Ic(R.drawable.ic_coins, null, Modifier.size(18.dp))
-                        Text((if (Feature.PRICES in data) "Sortiment und Preise" else "Sortiment") + if (assortment.isEmpty()) "" else " (${assortment.size})", Modifier.padding(start = 6.dp))
+                    data.stores.filter { it.chainId == chain.id }.forEach { store -> StoreRow(data, store) { ui.nav.navigate(Routes.layout(store.id)) } }
+                    Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+                        TextButton({ addingTo = chain.id }) {
+                            Ic(R.drawable.ic_plus, null, Modifier.size(18.dp))
+                            Text("Filiale", Modifier.padding(start = 6.dp))
+                        }
+                        TextButton({ ui.nav.navigate(Routes.assortment(chain.id)) }) {
+                            Ic(R.drawable.ic_coins, null, Modifier.size(18.dp))
+                            Text((if (Feature.PRICES in data) "Sortiment und Preise" else "Sortiment") + if (assortment.isEmpty()) "" else " (${assortment.size})", Modifier.padding(start = 6.dp))
+                        }
                     }
                 }
             }
