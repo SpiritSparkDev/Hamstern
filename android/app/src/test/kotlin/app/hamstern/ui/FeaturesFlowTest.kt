@@ -225,7 +225,7 @@ class FeaturesFlowTest {
         }
         assertEquals("2 Artikel offen", view.findViewById<TextView>(R.id.widget_title).text)
         val picture = Bitmap.createBitmap(560, 360, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-        File("build/screenshots/61-widget.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("build/screenshots/61-widget.png").apply { parentFile!!.mkdirs() }.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
         tap("Läden")
         app.openShop.value = false
