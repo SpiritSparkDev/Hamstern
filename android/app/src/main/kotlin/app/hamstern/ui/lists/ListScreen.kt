@@ -90,8 +90,10 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
                     DropdownMenuItem({ Text("Liste bearbeiten") }, { menu = false; editing = true }, leadingIcon = { Ic(R.drawable.ic_pencil, null) })
                     DropdownMenuItem({ Text("Liste löschen") }, {
                         menu = false
-                        ui.run { setListDeleted(listId, true) }
-                        ui.message("„${list.name}“ gelöscht", "Rückgängig") { setListDeleted(listId, false) }
+                        ui.run {
+                            val moved = deleteList(listId)
+                            ui.message("„${list.name}“ gelöscht", "Rückgängig") { restoreList(listId, moved) }
+                        }
                     }, leadingIcon = { Ic(R.drawable.ic_trash, null) })
                 }
             }
@@ -107,7 +109,7 @@ fun ListScreen(ui: Ui, data: AppData, listId: String) {
             sections.forEach { section ->
                 item(section.key) { SectionHeader(section.title) }
                 items(section.items, key = { it.item.id }) { row ->
-                    ItemRow(row, data, onCheckedChange = { checked -> ui.check(row.item.id, row.item.name, checked) }, onClick = { ui.nav.navigate(Routes.item(row.item.id)) }, modifier = Modifier.animateItem(), listName = if (list.isOccasion) null else data.occasionOf(row.item), onMove = { moving = row.item.id })
+                    ItemRow(row, data, onCheckedChange = { checked -> ui.check(row.item.id, row.item.name, checked) }, onClick = { ui.nav.navigate(Routes.item(row.item.id)) }, modifier = Modifier.animateItem(), listName = if (list.isOccasion) null else data.occasionOf(row.item), currentChainId = list.defaultChainId.takeIf { !row.item.onlyAtChain }, onMove = { moving = row.item.id })
                 }
             }
             if (recent.isNotEmpty()) {
@@ -149,6 +151,7 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
         when (result) {
             is AddResult.AlreadyOnList -> ui.message("${result.name} steht schon auf der Liste")
             is AddResult.OnOtherList -> ui.message("${result.name} steht schon auf „${result.listName}“", "Trotzdem") { quickAdd(listId, entry, evenIfElsewhere = true) }
+            is AddResult.Joined -> ui.message("${result.name} steht schon bei einem anderen Laden und gilt jetzt für beide", "Rückgängig") { undoAssign(listOf(result.before)) }
             else -> Unit
         }
     }

@@ -55,17 +55,32 @@ class AppData(
     /** Offene Artikel im Topf, neueste zuerst. */
     val undistributed: List<ItemWithRefs> = openItems.filter { it.item.listId == inbox?.id }.asReversed()
 
-    /** Auf welcher Liste ein Artikel dieses Namens zuletzt stand. */
-    val lastList: Map<String, ShoppingList> by lazy {
-        val byId = lists.associateBy { it.id }
+    /** Wo ein Artikel dieses Namens zuletzt stand. */
+    val lastPlace: Map<String, Place> by lazy {
         // items ist nach Anlage sortiert, der letzte Eintrag gewinnt.
-        items.mapNotNull { row -> byId[row.item.listId]?.let { normalize(row.item.name) to it } }.toMap()
+        items.filter { it.item.listId != inbox?.id }.associate { normalize(it.item.name) to placeOf(it) }
     }
 
-    /** Was auf dieser Liste steht. Bei einem Laden zählen auch Artikel für einen Anlass, die dort gekauft werden sollen. */
+    fun placeOf(row: ItemWithRefs) =
+        Place(row.item.listId.takeIf { it in occasionIds }, row.chainIds + setOfNotNull(lists.firstOrNull { it.id == row.item.listId }?.defaultChainId))
+
+    /** "Rewe und Lidl", mit Anlass "Silvester (Rewe)", oder leer, wenn nichts davon mehr existiert. */
+    fun describe(place: Place): String {
+        val shops = joinNames(chains.filter { it.id in place.chainIds }.map { it.name })
+        val occasion = lists.firstOrNull { it.id == place.occasionId }?.name ?: return shops
+        return if (shops.isEmpty()) occasion else "$occasion ($shops)"
+    }
+
+    /**
+     * Was auf dieser Liste steht. Ein Artikel gehört zu genau einer Liste, erscheint aber bei jedem Laden, in dem es ihn
+     * geben soll. Deshalb ist er nach dem Abhaken überall erledigt.
+     */
     fun itemsFor(list: ShoppingList): List<ItemWithRefs> {
-        val chainId = list.defaultChainId ?: return items.filter { it.item.listId == list.id }
-        return items.filter { it.item.listId == list.id || (chainId in it.chainIds && it.item.listId in occasionIds) }
+        val chainId = list.defaultChainId
+        // Gibt es für eine Kette mehrere Listen, zeigt nur die erste auch Artikel von anderswo.
+        if (chainId == null || lists.first { it.defaultChainId == chainId }.id != list.id) return items.filter { it.item.listId == list.id }
+        val sameChain = lists.filter { it.defaultChainId == chainId }.mapTo(mutableSetOf()) { it.id }
+        return items.filter { it.item.listId == list.id || (chainId in it.chainIds && it.item.listId !in sameChain && it.item.listId != inbox?.id) }
     }
 
     private val occasionIds = lists.filter { it.isOccasion }.mapTo(mutableSetOf()) { it.id }
@@ -142,28 +157,24 @@ data class ItemDraft(
     val unit: String? = null,
     val categoryId: String? = null,
     val note: String? = null,
-    val chainIds: Set<String> = emptySet(),
+    /** Anlass und Läden, leer = bleibt, wie es ist. */
+    val place: Place? = null,
     val onlyAtChain: Boolean = false,
     val requesterIds: Set<String> = emptySet(),
-    /** Neue Liste, leer = bleibt, wo er ist. */
-    val listId: String? = null,
 )
 
-/** Ziel beim Verteilen: ein Laden (seine Liste entsteht bei Bedarf) oder eine bestimmte Liste. */
-sealed interface Target {
-    data class OfChain(val chainId: String) : Target
-    data class OfList(val listId: String) : Target
+/** Wohin ein Artikel gehört: höchstens ein Anlass, beliebig viele Läden. Beides leer = noch nicht verteilt. */
+data class Place(val occasionId: String? = null, val chainIds: Set<String> = emptySet()) {
+    val isEmpty get() = occasionId == null && chainIds.isEmpty()
 }
+
+fun joinNames(names: List<String>): String = if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " und " + names.last()
 
 /** Wo ein Artikel vor dem Verteilen stand, für "Rückgängig". */
 data class Placement(val itemId: String, val listId: String, val chainIds: List<String>)
 
 /** Eine selbst angelegte Liste, etwa für eine Party. Ihre Artikel können trotzdem einem Laden zugeordnet sein. */
 val ShoppingList.isOccasion get() = !isInbox && defaultChainId == null
-
-/** Ketten eines Artikels nach dem Wechsel von einer Liste auf eine andere. Beim Wechsel zu einem Anlass bleibt der Laden. */
-fun moveChains(chainIds: Set<String>, from: ShoppingList?, to: ShoppingList?): Set<String> =
-    if (to?.isOccasion == true) chainIds else chainIds - setOfNotNull(from?.defaultChainId) + setOfNotNull(to?.defaultChainId)
 
 /** Ein geprüfter Preis, bereit zum Speichern. */
 data class PriceEntry(
@@ -181,6 +192,9 @@ sealed interface AddResult {
 
     /** Beim Eintippen in den Topf: steht schon offen auf einer anderen Liste. */
     data class OnOtherList(val name: String, val listName: String) : AddResult
+
+    /** Beim Eintippen auf eine Laden-Liste: stand schon bei einem anderen Laden und gilt jetzt für beide. */
+    data class Joined(val name: String, val before: Placement) : AddResult
 }
 
 class Repository(private val db: HamsternDb, val preferences: Preferences, scope: CoroutineScope) {
@@ -314,8 +328,24 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         list.id
     }
 
-    suspend fun setListDeleted(id: String, deleted: Boolean) {
-        dao.list(id)?.let { dao.put(it.copy(deletedAt = if (deleted) now() else null, updatedAt = now())) }
+    /**
+     * Löscht eine Liste. Artikel, die es auch in einem anderen Laden geben soll, bleiben dort stehen.
+     * Gibt zurück, was dafür verschoben wurde.
+     */
+    suspend fun deleteList(id: String): List<Placement> = db.withTransaction {
+        val list = dao.list(id) ?: return@withTransaction emptyList()
+        dao.put(list.copy(deletedAt = now(), updatedAt = now()))
+        val chainId = list.defaultChainId ?: return@withTransaction emptyList()
+        dao.openItemsAt(chainId).mapNotNull { item ->
+            val occasion = dao.list(item.listId)?.takeIf { it.isOccasion }
+            val rest = dao.chainsOf(item.id).toSet() - chainId
+            if (occasion == null && rest.isEmpty()) null else assign(item, Place(occasion?.id, rest))
+        }
+    }
+
+    suspend fun restoreList(id: String, moved: List<Placement>) = db.withTransaction {
+        dao.list(id)?.let { dao.put(it.copy(deletedAt = null, updatedAt = now())) }
+        undoAssign(moved)
     }
 
     // --- Artikel --------------------------------------------------------------------------------
@@ -342,48 +372,25 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         return AddResult.OnOtherList(row.item.name, list.name)
     }
 
-    /** Verteilt Artikel auf einen Laden oder eine Liste. Gibt zurück, wo sie vorher standen. */
-    suspend fun distribute(itemIds: Collection<String>, target: Target): List<Placement> = db.withTransaction {
-        val list = when (target) {
-            is Target.OfList -> dao.list(target.listId)
-            is Target.OfChain -> dao.listForChain(target.chainId)
-                ?: dao.chain(target.chainId)?.let { dao.list(saveList(null, it.name, it.id, private = false)) }
-        } ?: return@withTransaction emptyList()
-        itemIds.mapNotNull { move(it, list) }
+    /** Ordnet Artikel einem Anlass und beliebig vielen Läden zu. Gibt zurück, wo sie vorher standen. */
+    suspend fun assign(itemIds: Collection<String>, place: Place): List<Placement> = db.withTransaction {
+        itemIds.mapNotNull { id -> dao.item(id)?.let { assign(it, place) } }
     }
 
-    /**
-     * Ordnet Artikel einem Laden zu. Gehören sie zu einem Anlass, bleiben sie dort und merken sich nur den Laden,
-     * sonst wechseln sie auf dessen Liste.
-     */
-    suspend fun assignShop(itemIds: Collection<String>, chainId: String): List<Placement> = db.withTransaction {
-        val (forOccasion, others) = itemIds.partition { id -> dao.item(id)?.let { dao.list(it.listId) }?.isOccasion == true }
-        val kept = forOccasion.mapNotNull { id ->
-            val item = dao.item(id) ?: return@mapNotNull null
-            val before = Placement(id, item.listId, dao.chainsOf(id))
-            place(item, item.listId, listOf(chainId))
-            before
-        }
-        // Damit der Laden auf der Startseite auftaucht, auch wenn dort nur Artikel für Anlässe anstehen.
-        if (kept.isNotEmpty() && dao.listForChain(chainId) == null) dao.chain(chainId)?.let { saveList(null, it.name, it.id, private = false) }
-        kept + if (others.isEmpty()) emptyList() else distribute(others, Target.OfChain(chainId))
+    private suspend fun assign(item: Item, place: Place): Placement {
+        val before = Placement(item.id, item.listId, dao.chainsOf(item.id))
+        // Jeder Laden bekommt eine Liste, damit er auf der Startseite auftaucht.
+        val shops = place.chainIds.mapNotNull { shopList(it) }
+        val home = place.occasionId
+            // Bleibt möglichst, wo er ist, sonst würde der Abgleich unnötig viel übertragen.
+            ?: dao.list(item.listId)?.takeIf { it.deletedAt == null && it.defaultChainId in place.chainIds }?.id
+            ?: shops.firstOrNull()?.id ?: dao.inboxes().firstOrNull()?.id ?: item.listId
+        place(item, home, place.chainIds)
+        return before
     }
 
-    /** Nimmt Artikel aus ihrem Anlass heraus: zurück zum Laden, oder in den Topf, wenn keiner feststeht. */
-    suspend fun leaveOccasion(itemId: String): List<Placement> = db.withTransaction {
-        val chainId = dao.chainsOf(itemId).firstOrNull()
-        val inbox = dao.inboxes().firstOrNull()
-        distribute(listOf(itemId), if (chainId != null) Target.OfChain(chainId) else Target.OfList(inbox?.id ?: return@withTransaction emptyList()))
-    }
-
-    /** Die Kette der alten Liste fällt weg, die der neuen kommt dazu. Selbst gewählte Ketten bleiben. */
-    private suspend fun move(itemId: String, list: ShoppingList): Placement? {
-        val item = dao.item(itemId) ?: return null
-        val chains = dao.chainsOf(itemId)
-        val moved = moveChains(chains.toSet(), dao.list(item.listId), list)
-        place(item, list.id, moved)
-        return Placement(itemId, item.listId, chains)
-    }
+    private suspend fun shopList(chainId: String): ShoppingList? =
+        dao.listForChain(chainId) ?: dao.chain(chainId)?.let { dao.list(saveList(null, it.name, it.id, private = false)) }
 
     private suspend fun place(item: Item, listId: String, chainIds: Collection<String>) {
         dao.put(item.copy(listId = listId, onlyAtChain = item.onlyAtChain && chainIds.isNotEmpty(), updatedAt = now()))
@@ -391,16 +398,23 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         dao.insertItemChains(chainIds.map { ItemChain(item.id, it) })
     }
 
-    suspend fun undoDistribute(placements: List<Placement>) = db.withTransaction {
+    suspend fun undoAssign(placements: List<Placement>) = db.withTransaction {
         placements.forEach { p -> dao.item(p.itemId)?.let { place(it, p.listId, p.chainIds) } }
     }
 
     private suspend fun add(listId: String, name: String, product: Product?, quantity: Double?, unit: String?): AddResult = db.withTransaction {
         val key = normalize(name)
-        val existing = dao.itemsOf(listId).firstOrNull { !it.checked && normalize(it.name) == key }
+        val chainId = dao.list(listId)?.defaultChainId
+        // Dasselbe bei einem anderen Laden (Anlässe zählen nicht, dort soll es getrennt bleiben).
+        val elsewhere = if (chainId == null) emptyList() else dao.openItems().filter { it.listId != listId && normalize(it.name) == key && dao.list(it.listId)?.let { l -> l.deletedAt == null && l.defaultChainId != null } == true }
+        val existing = dao.itemsOf(listId).firstOrNull { !it.checked && normalize(it.name) == key } ?: elsewhere.firstOrNull { chainId in dao.chainsOf(it.id) }
         if (existing != null) {
             if (quantity != null) dao.put(existing.copy(quantity = quantity, unit = unit, updatedAt = now()))
             return@withTransaction AddResult.AlreadyOnList(existing.id, existing.name)
+        }
+        // Mit eigener Menge ist wohl ein zweiter Einkauf gemeint, ohne reicht es, ihn hier oder dort zu bekommen.
+        elsewhere.firstOrNull()?.takeIf { quantity == null && !it.onlyAtChain }?.let {
+            return@withTransaction AddResult.Joined(it.name, assign(it, Place(chainIds = dao.chainsOf(it.id).toSet() + chainId!!)))
         }
         val now = now()
         val item = Item(
@@ -428,18 +442,17 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         dao.put(
             old.copy(
                 name = name,
-                listId = draft.listId ?: old.listId,
                 productId = product?.id,
                 quantity = draft.quantity,
                 unit = draft.unit,
                 categoryId = draft.categoryId,
                 note = draft.note?.trim()?.ifEmpty { null },
-                onlyAtChain = draft.onlyAtChain && draft.chainIds.isNotEmpty(),
+                onlyAtChain = draft.onlyAtChain,
                 updatedAt = now(),
             ),
         )
-        dao.clearItemChains(id)
-        dao.insertItemChains(draft.chainIds.map { ItemChain(id, it) })
+        // Setzt auch "nur dort" zurück, wenn kein Laden übrig ist.
+        dao.item(id)?.let { place(it, it.listId, dao.chainsOf(id)); if (draft.place != null) assign(it, draft.place) }
         dao.clearItemRequesters(id)
         dao.insertItemRequesters(draft.requesterIds.map { ItemRequester(id, it) })
     }

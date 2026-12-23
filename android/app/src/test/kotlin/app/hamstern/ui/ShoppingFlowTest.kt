@@ -105,8 +105,9 @@ class ShoppingFlowTest {
         waitFor("1 Artikel: wohin damit?")
         shot("04-verteilen")
         tap("Rewe")
+        tap("1 Artikel verteilen")
         rule.waitUntilDoesNotExist(hasText("Rewe Bio Joghurt"), 10_000)
-        waitFor("1 Artikel auf „Rewe“")
+        waitFor("1 Artikel auf Rewe")
         shot("05-verteilt-hinweis")
         tap("Alle")
         waitFor("6 Artikel: wohin damit?")
@@ -114,6 +115,7 @@ class ShoppingFlowTest {
         waitFor("Private Liste")
         type("Name", "Wocheneinkauf")
         tap("Anlegen")
+        tap("6 Artikel verteilen")
         waitFor("Alles verteilt")
         shot("06-verteilt")
 
@@ -126,7 +128,7 @@ class ShoppingFlowTest {
         waitFor("Rewe Bio Joghurt")
         // Nur bei Rewe, auf Wunsch von Mia
         tap("Rewe Bio Joghurt")
-        waitFor("Wo kaufen?")
+        waitFor("In welchem Laden kaufen?")
         rule.onNodeWithText("Nur dort kaufen").performScrollTo().performClick()
         rule.onNodeWithText("Mia").performScrollTo().performClick()
         shot("07-artikel")

@@ -2,8 +2,6 @@ package app.hamstern.ui.lists
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,36 +30,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
 import app.hamstern.data.AppData
+import app.hamstern.data.Place
 import app.hamstern.data.Placement
 import app.hamstern.data.Repository
-import app.hamstern.data.Target
 import app.hamstern.domain.formatQuantity
 import app.hamstern.domain.normalize
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryTile
 import app.hamstern.ui.components.HamsternTopBar
-import app.hamstern.ui.components.Ic
 import app.hamstern.ui.components.MainButton
-
-class Destination(val name: String, val chainId: String?, val listId: String?) {
-    val isShop get() = chainId != null
-    val target get() = if (listId != null) Target.OfList(listId) else Target.OfChain(chainId!!)
-}
-
-/** Anlässe zuerst, dann die Läden in fester Reihenfolge, damit beim Verteilen kein Knopf springt. */
-fun AppData.destinations(): List<Destination> {
-    val (shops, occasions) = lists.partition { chain(it.defaultChainId) != null }
-    val listsByChain = shops.groupBy { it.defaultChainId }
-    return occasions.map { Destination(it.name, null, it.id) } + chains.flatMap { chain ->
-        listsByChain[chain.id]?.map { Destination(it.name, chain.id, it.id) } ?: listOf(Destination(chain.name, chain.id, null))
-    }
-}
 
 /** Was gerade verteilt wurde und wie es vorher war. */
 private class Done(val text: String, val before: List<Placement>)
 
-/** Artikel antippen, dann antippen, wohin sie sollen. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Artikel antippen, dann Läden und Anlass wählen. */
 @Composable
 fun DistributeScreen(ui: Ui, data: AppData) {
     val open = data.undistributed
@@ -73,9 +54,8 @@ fun DistributeScreen(ui: Ui, data: AppData) {
     var picked by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
     var creating by rememberSaveable { mutableStateOf(false) }
     val selected = open.map { it.item.id }.filter { it in picked }
-    val known = open.mapNotNull { row -> data.lastList[normalize(row.item.name)]?.let { row.item.id to it } }
-
-    val destinations = data.destinations()
+    var place by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(Place()) }
+    val known = open.mapNotNull { row -> data.lastPlace[normalize(row.item.name)]?.takeIf { data.describe(it).isNotEmpty() }?.let { row.item.id to it } }
 
     // Die Rückmeldung steht im Feld selbst: Die übliche Meldung würde die Läden verdecken.
     var done by remember { mutableStateOf<Done?>(null) }
@@ -86,14 +66,9 @@ fun DistributeScreen(ui: Ui, data: AppData) {
         ui.run {
             val before = move()
             // Nach dem letzten Artikel schließt sich die Seite, dann übernimmt die übliche Meldung.
-            if (last) ui.message(text, "Rückgängig") { undoDistribute(before) } else done = Done(text, before)
+            if (last) ui.message(text, "Rückgängig") { undoAssign(before) } else done = Done(text, before)
         }
     }
-    fun sendTo(name: String, target: Target) {
-        val ids = selected
-        send("${count(ids.size)} auf „$name“", ids.size) { distribute(ids, target) }
-    }
-
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HamsternTopBar("Verteilen", ui::back) {
             val all = selected.size == open.size
@@ -106,7 +81,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
                         "Wie beim letzten Mal (${known.size})",
                         {
                             send("${count(known.size)} verteilt", known.size) {
-                                known.groupBy({ it.second.id }, { it.first }).flatMap { (list, ids) -> distribute(ids, Target.OfList(list)) }
+                                known.groupBy({ it.second }, { it.first }).flatMap { (place, ids) -> assign(ids, place) }
                             }
                         },
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), icon = R.drawable.ic_arrow_back_up,
@@ -115,7 +90,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
             }
             items(open, key = { it.item.id }) { row ->
                 val on = row.item.id in picked
-                val last = data.lastList[normalize(row.item.name)]
+                val last = data.lastPlace[normalize(row.item.name)]?.let(data::describe)?.ifEmpty { null }
                 Row(
                     Modifier.animateItem().fillMaxWidth()
                         .toggleable(on, role = Role.Checkbox) { picked = if (it) picked + row.item.id else picked - row.item.id }
@@ -125,7 +100,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
                     CategoryTile(row.item.categoryId, data.tree)
                     Column(Modifier.weight(1f)) {
                         Text(row.item.name, style = MaterialTheme.typography.titleMedium)
-                        val details = listOfNotNull(formatQuantity(row.item.quantity, row.item.unit), last?.let { "zuletzt ${it.name}" })
+                        val details = listOfNotNull(formatQuantity(row.item.quantity, row.item.unit), last?.let { "zuletzt $it" })
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Checkbox(on, null)
@@ -133,7 +108,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
             }
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp)) {
                 val feedback = done.takeIf { selected.isEmpty() }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -141,28 +116,21 @@ fun DistributeScreen(ui: Ui, data: AppData) {
                         Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                     )
                     if (feedback != null) {
-                        TextButton({ done = null; ui.run { undoDistribute(feedback.before) } }) { Text("Rückgängig") }
+                        TextButton({ done = null; ui.run { undoAssign(feedback.before) } }) { Text("Rückgängig") }
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    destinations.forEach { d ->
-                        OutlinedButton({ sendTo(d.name, d.target) }, enabled = selected.isNotEmpty(), shape = MaterialTheme.shapes.small) {
-                            Ic(if (d.isShop) R.drawable.ic_building_store else R.drawable.ic_list_check, null, Modifier.padding(end = 8.dp))
-                            Text(d.name, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected.isEmpty()) 0.4f else 1f))
-                        }
-                    }
-                    TextButton({ creating = true }, enabled = selected.isNotEmpty()) { Text("Neuer Anlass") }
-                }
+                PlacePicker(data, place, { creating = true }) { place = it }
+                val target = data.describe(place)
+                MainButton("${count(selected.size)} verteilen", {
+                    val (ids, to) = selected to place
+                    place = Place()
+                    send("${count(ids.size)} auf ${target.ifEmpty { "die neue Liste" }}", ids.size) { assign(ids, to) }
+                }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = selected.isNotEmpty() && !place.isEmpty)
             }
         }
     }
 
-    if (creating) {
-        ListDialog(ui, null, { creating = false }) { id ->
-            val ids = selected
-            send("${count(ids.size)} verteilt", ids.size) { distribute(ids, Target.OfList(id)) }
-        }
-    }
+    if (creating) ListDialog(ui, null, { creating = false }) { id -> place = place.copy(occasionId = id) }
 }
 
 private fun count(n: Int) = if (n == 1) "1 Artikel" else "$n Artikel"

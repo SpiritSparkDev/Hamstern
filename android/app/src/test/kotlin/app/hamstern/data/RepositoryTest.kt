@@ -157,24 +157,24 @@ class RepositoryTest {
 
         // Die Liste für Rewe entsteht beim ersten Verteilen, danach wird sie wiederverwendet.
         val rewe = Catalog.chainId("Rewe")
-        val before = repo.distribute(listOf(milk), Target.OfChain(rewe))
-        repo.distribute(listOf(bread), Target.OfChain(rewe))
+        val before = repo.assign(listOf(milk), Place(chainIds = setOf(rewe)))
+        repo.assign(listOf(bread), Place(chainIds = setOf(rewe)))
         var data = repo.state { it.undistributed.isEmpty() && it.lists.size == 2 }
         val reweList = data.lists.single { it.defaultChainId == rewe }
         assertEquals("Rewe", reweList.name)
         assertTrue(data.items.all { it.item.listId == reweList.id && it.chainIds == setOf(rewe) })
         assertEquals(2.0, data.items.single { it.item.id == milk }.item.quantity)
-        assertEquals(reweList.id, data.lastList["milch"]?.id)
+        assertEquals(Place(chainIds = setOf(rewe)), data.lastPlace["milch"])
 
         // Steht schon woanders: nachfragen statt doppelt eintragen.
         assertEquals(AddResult.OnOtherList("Milch", "Rewe"), repo.quickAdd(inbox, "Milch"))
 
-        repo.undoDistribute(before)
+        repo.undoAssign(before)
         data = repo.state { it.undistributed.size == 1 }
         assertEquals(emptySet<String>(), data.undistributed.single().chainIds)
 
         // Für einen Anlass bleibt der Laden gemerkt, und der Artikel erscheint an beiden Stellen.
-        repo.distribute(listOf(bread), Target.OfList(wocheneinkauf))
+        repo.assign(listOf(bread), Place(wocheneinkauf, setOf(rewe)))
         data = repo.state { d -> d.items.any { it.item.listId == wocheneinkauf } }
         assertEquals(setOf(rewe), data.items.single { it.item.id == bread }.chainIds)
         assertEquals(listOf(bread), data.itemsFor(data.lists.single { it.id == wocheneinkauf }).map { it.item.id })
@@ -182,12 +182,51 @@ class RepositoryTest {
 
         // Anderer Laden: Der Artikel bleibt beim Anlass.
         val lidl = Catalog.chainId("Lidl")
-        repo.assignShop(listOf(bread), lidl)
+        repo.assign(listOf(bread), Place(wocheneinkauf, setOf(lidl)))
         data = repo.state { d -> d.lists.any { it.defaultChainId == lidl } && d.items.any { it.chainIds == setOf(lidl) } }
         assertEquals(wocheneinkauf, data.items.single { it.item.id == bread }.item.listId)
-        repo.leaveOccasion(bread)
+        repo.assign(listOf(bread), Place(chainIds = setOf(lidl)))
         data = repo.state { d -> d.items.none { it.item.listId == wocheneinkauf } }
         assertEquals("Lidl", data.lists.single { l -> l.id == data.items.single { it.item.id == bread }.item.listId }.name)
+    }
+
+    @Test fun `ein Artikel in mehreren Läden ist nach einmal Abhaken überall erledigt`() = runBlocking {
+        val rewe = Catalog.chainId("Rewe")
+        val lidl = Catalog.chainId("Lidl")
+        newList()
+        val inbox = repo.state { it.inbox != null }.inbox!!.id
+        val milk = (repo.quickAdd(inbox, "Milch") as AddResult.Added).itemId
+        repo.assign(listOf(milk), Place(chainIds = setOf(rewe, lidl)))
+        fun AppData.on(chain: String) = lists.single { it.defaultChainId == chain }.let(::itemsFor).filter { !it.item.checked }.map { it.item.name }
+        var data = repo.state { it.openItems.singleOrNull()?.chainIds?.size == 2 && it.lists.size == 3 }
+        assertEquals(listOf("Milch") to listOf("Milch"), data.on(rewe) to data.on(lidl))
+        assertEquals(Fit.NOTED_HERE, fit(data.openItems.single(), data.shoppingFilter(lidl), data.tree))
+        assertEquals("Lidl und Rewe", data.describe(data.placeOf(data.openItems.single())))
+
+        repo.setChecked(milk, true)
+        data = repo.state { it.openItems.isEmpty() }
+        assertEquals(emptyList<String>() to emptyList<String>(), data.on(rewe) to data.on(lidl))
+        repo.setChecked(milk, false)
+
+        // Dasselbe auf einer Laden-Liste eintippen ergänzt den Laden, statt es doppelt einzutragen.
+        repo.quickAdd(data.lists.single { it.defaultChainId == rewe }.id, "Brot")
+        val joined = repo.quickAdd(data.lists.single { it.defaultChainId == lidl }.id, "Brot") as AddResult.Joined
+        data = repo.state { d -> d.openItems.size == 2 && d.openItems.all { it.chainIds == setOf(rewe, lidl) } }
+        assertEquals(listOf("Milch", "Brot"), data.on(lidl))
+        repo.undoAssign(listOf(joined.before))
+        repo.state { d -> d.on(lidl) == listOf("Milch") }
+
+        // Eine gelöschte Liste nimmt nur mit, was es sonst nirgends geben soll.
+        val reweList = data.lists.single { it.defaultChainId == rewe }.id
+        val moved = repo.deleteList(reweList)
+        data = repo.state { d -> d.lists.none { it.id == reweList } && d.openItems.singleOrNull()?.chainIds == setOf(lidl) }
+        assertEquals(listOf("Milch"), data.on(lidl))
+        repo.restoreList(reweList, moved)
+        data = repo.state { d -> d.openItems.size == 2 && d.openItems.any { it.chainIds.size == 2 } }
+        assertEquals(listOf("Milch", "Brot") to listOf("Milch"), data.on(rewe) to data.on(lidl))
+
+        repo.assign(listOf(milk), Place())
+        assertEquals("Milch", repo.state { it.undistributed.isNotEmpty() }.undistributed.single().item.name)
     }
 
     @Test fun `Kassenzettel füllt Sortiment und Preise, aber nur einmal`() = runBlocking {
@@ -246,7 +285,7 @@ class RepositoryTest {
         val inbox = repo.state { it.inbox != null }.inbox!!.id
         val lidl = Catalog.chainId("Lidl")
         val butter = (repo.quickAdd(inbox, "Butter") as AddResult.Added).itemId
-        repo.distribute(listOf(butter), Target.OfChain(Catalog.chainId("Rewe")))
+        repo.assign(listOf(butter), Place(chainIds = setOf(Catalog.chainId("Rewe"))))
         fun AppData.butterAtLidl() = fit(openItems.single { it.item.id == butter }, shoppingFilter(lidl), tree)
         assertEquals(Fit.UNKNOWN_HERE, repo.state { d -> d.items.singleOrNull()?.chainIds?.size == 1 }.butterAtLidl())
 
@@ -261,9 +300,9 @@ class RepositoryTest {
 
     @Test fun `zwei Geräte kommen zum selben Stand, Privates bleibt privat`() = runBlocking {
         newList()
-        val rewe = Target.OfChain(Catalog.chainId("Rewe"))
+        val rewe = Place(chainIds = setOf(Catalog.chainId("Rewe")))
         val milk = (repo.quickAdd(repo.state { it.inbox != null }.inbox!!.id, "Milch") as AddResult.Added).itemId
-        repo.distribute(listOf(milk), rewe)
+        repo.assign(listOf(milk), rewe)
         val secret = repo.saveList(null, "Geschenke", null, private = true)
         val ring = (repo.quickAdd(secret, "Verlobungsring") as AddResult.Added).itemId
         repo.updateItem(ring, ItemDraft("Verlobungsring", categoryId = Catalog.categoryId("Kabel und Zubehör")))
@@ -272,7 +311,7 @@ class RepositoryTest {
         other.prepare()
         other.createMe("Mia")
         val bread = (other.quickAdd(other.state { it.inbox != null && it.products.exact("Brot") != null }.inbox!!.id, "Brot") as AddResult.Added).itemId
-        other.distribute(listOf(bread), rewe)
+        other.assign(listOf(bread), rewe)
 
         repo.savePrices(listOf(PriceEntry("Verlobungsring", 99900, itemId = ring)), null, null)
         repo.savePrices(listOf(PriceEntry("Milch", 109, itemId = milk)), Catalog.chainId("Rewe"), null)
@@ -316,7 +355,7 @@ class RepositoryTest {
         repo.setItemDeleted(gone, true)
         repo.updateItem(
             milk,
-            ItemDraft("Milch", 1.5, "l", Catalog.categoryId("Milch und Sahne"), "Die \"gute\" mit Komma, bitte\nund Zeilenumbruch", setOf(Catalog.chainId("Lidl")), true, data.persons.map { it.id }.toSet()),
+            ItemDraft("Milch", 1.5, "l", Catalog.categoryId("Milch und Sahne"), "Die \"gute\" mit Komma, bitte\nund Zeilenumbruch", Place(chainIds = setOf(Catalog.chainId("Lidl"))), true, data.persons.map { it.id }.toSet()),
         )
         repo.assignBarcode("4000521006112", repo.createProduct("Puddingpulver", Catalog.categoryId("Backzutaten")))
         repo.saveChain(null, "Media Markt", setOf(Catalog.categoryId("Elektronik")))

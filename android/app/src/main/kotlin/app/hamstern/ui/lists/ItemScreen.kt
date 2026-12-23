@@ -37,7 +37,6 @@ import app.hamstern.R
 import app.hamstern.data.AppData
 import app.hamstern.data.ItemDraft
 import app.hamstern.data.PriceEntry
-import app.hamstern.data.moveChains
 import app.hamstern.domain.UNIT_CHOICES
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.formatQuantity
@@ -70,10 +69,10 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     var unit by rememberSaveable { mutableStateOf(item.unit) }
     var note by rememberSaveable { mutableStateOf(item.note.orEmpty()) }
     var categoryId by rememberSaveable { mutableStateOf(item.categoryId) }
-    var chainIds by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.chainIds) }
+    var place by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(data.placeOf(row)) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     var only by rememberSaveable { mutableStateOf(item.onlyAtChain) }
     var requesters by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(row.requesterIds) }
-    var listId by rememberSaveable { mutableStateOf(item.listId) }
     var picking by rememberSaveable { mutableStateOf(false) }
 
     var price by rememberSaveable { mutableStateOf("") }
@@ -132,37 +131,17 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                 }
             }
 
-            Column {
-                Text("Liste", style = MaterialTheme.typography.titleMedium)
-                val lists = listOfNotNull(data.inbox) + data.lists
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    lists.forEach { l ->
-                        ToggleChip(l.name, l.id == listId, {
-                            chainIds = moveChains(chainIds, lists.firstOrNull { it.id == listId }, l)
-                            listId = l.id
-                        })
+            PlacePicker(data, place, { creating = true }) { place = it }
+            if (place.chainIds.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().toggleable(only, role = Role.Switch, onValueChange = { only = it }).padding(vertical = 8.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Nur dort kaufen", style = MaterialTheme.typography.bodyLarge)
+                        Text("In anderen Läden wird der Artikel ausgeblendet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-            }
-
-            Column {
-                Text("Wo kaufen?", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    data.chains.forEach { c ->
-                        ToggleChip(c.name, c.id in chainIds, { chainIds = if (c.id in chainIds) chainIds - c.id else chainIds + c.id })
-                    }
-                }
-                if (chainIds.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(only, role = Role.Switch, onValueChange = { only = it }).padding(vertical = 8.dp),
-                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Nur dort kaufen", style = MaterialTheme.typography.bodyLarge)
-                            Text("In anderen Läden wird der Artikel ausgeblendet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(only, null)
-                    }
+                    Switch(only, null)
                 }
             }
 
@@ -184,11 +163,12 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
             }
         }
         MainButton("Speichern", {
-            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, chainIds, only, requesters, listId)
+            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, place, only, requesters)
             val entry = parseCents(price)?.let { cents ->
                 PriceEntry(name, cents, if (isMeasured(unit)) parseQuantity(quantity) ?: 1.0 else 1.0, unit.takeIf(::isMeasured), itemId)
             }
-            val chainId = data.lists.firstOrNull { it.id == listId }?.defaultChainId ?: chainIds.firstOrNull()
+            // Bei mehreren Läden ist offen, wo der Preis gilt.
+            val chainId = place.chainIds.singleOrNull()
             ui.run {
                 updateItem(itemId, draft)
                 if (entry != null) savePrices(listOf(entry), chainId, null)
@@ -197,5 +177,6 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
         }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid && priceValid)
     }
 
+    if (creating) ListDialog(ui, null, { creating = false }) { id -> place = place.copy(occasionId = id) }
     if (picking) CategoryPickerSheet(data.tree, categoryId, { picking = false }) { categoryId = it; picking = false }
 }

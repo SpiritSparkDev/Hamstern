@@ -101,6 +101,9 @@ interface HamsternDao {
     @Query("SELECT * FROM person WHERE id = :id") suspend fun person(id: String): Person?
     @Query("SELECT * FROM shopping_list WHERE id = :id") suspend fun list(id: String): ShoppingList?
     @Query("SELECT * FROM shopping_list WHERE is_inbox = 1 AND deleted_at IS NULL ORDER BY created_at, id") suspend fun inboxes(): List<ShoppingList>
+    @Query("SELECT * FROM item WHERE checked = 0 AND deleted_at IS NULL ORDER BY created_at") suspend fun openItems(): List<Item>
+    @Query("SELECT i.* FROM item i JOIN item_chain c ON c.item_id = i.id WHERE c.chain_id = :chainId AND i.checked = 0 AND i.deleted_at IS NULL")
+    suspend fun openItemsAt(chainId: String): List<Item>
     @Query("SELECT * FROM item WHERE list_id = :listId") suspend fun itemsOn(listId: String): List<Item>
     @Query("SELECT * FROM shopping_list WHERE default_chain_id = :chainId AND visibility = 'household' AND deleted_at IS NULL ORDER BY created_at LIMIT 1")
     suspend fun listForChain(chainId: String): ShoppingList?
