@@ -147,6 +147,8 @@ data class Item(
     val unit: String? = null,
     @SerialName("category_id") @ColumnInfo("category_id") val categoryId: String?,
     val note: String? = null,
+    /** Link zum Produkt in einem Online-Shop. */
+    val url: String? = null,
     /** Nur bei den Ketten aus item_chain kaufen, nirgends sonst. */
     @SerialName("only_at_chain") @ColumnInfo("only_at_chain") val onlyAtChain: Boolean = false,
     @SerialName("added_by") @ColumnInfo("added_by") val addedBy: String?,

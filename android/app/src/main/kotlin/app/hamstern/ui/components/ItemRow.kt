@@ -49,6 +49,7 @@ import app.hamstern.data.Feature
 import app.hamstern.data.ItemWithRefs
 import app.hamstern.domain.formatCents
 import app.hamstern.domain.formatQuantity
+import app.hamstern.domain.hostOf
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -157,7 +158,7 @@ private fun RowContent(
                 textDecoration = if (item.checked) TextDecoration.LineThrough else null,
             )
             val price = data.prices.estimate(item, currentChainId ?: data.likelyChain(row), currentStoreId)
-            val details = listOfNotNull(formatQuantity(item.quantity, item.unit), item.note, listName, price?.let { "ca. ${formatCents(it.cents)}" })
+            val details = listOfNotNull(formatQuantity(item.quantity, item.unit), item.note, item.url?.takeIf { Feature.LINKS in data }?.let(::hostOf), listName, price?.let { "ca. ${formatCents(it.cents)}" })
             if (details.isNotEmpty()) {
                 Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

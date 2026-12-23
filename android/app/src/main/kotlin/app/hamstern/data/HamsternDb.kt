@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
-    version = 5,
+    version = 6,
     entities = [
         Person::class, Household::class, HouseholdMember::class,
         Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
@@ -33,7 +33,12 @@ abstract class HamsternDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): HamsternDb =
-            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+
+        /** Link am Artikel. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("ALTER TABLE item ADD COLUMN url TEXT")
+        }
 
         /** Laufende Einkäufe, Vorlagen und Abrechnung. */
         private val MIGRATION_4_5 = object : Migration(4, 5) {

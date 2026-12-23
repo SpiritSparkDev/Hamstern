@@ -50,13 +50,13 @@ import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.Product
 import app.hamstern.data.isOccasion
-import app.hamstern.data.joinNames
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.lastEntry
 import app.hamstern.domain.normalize
 import app.hamstern.domain.parseEntry
 import app.hamstern.domain.sectionsByCategory
 import app.hamstern.domain.splitEntries
+import app.hamstern.ui.MAX_SHARED
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryTile
@@ -188,8 +188,7 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
         ui.run {
             if (entries.size == 1) return@run report(quickAdd(listId, entries[0]), entries[0])
             val (added, existing) = addMany(listId, entries)
-            val new = if (added == 1) "1 Artikel eingetragen" else "$added Artikel eingetragen"
-            ui.message(if (existing.isEmpty()) new else "$new. Schon notiert: ${joinNames(existing)}")
+            ui.message(addedMessage(added, existing))
         }
     }
     fun pick(product: Product) {
@@ -219,7 +218,11 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
             if (suggestions.isNotEmpty()) HorizontalDivider()
             Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 OutlinedTextField(
-                    field, { if (it.text.length <= if (multi) 600 else 120) field = it }, Modifier.weight(1f).focusRequester(focus),
+                    field, {
+                        // Eine eingefügte Liste mit mehreren Zeilen braucht die Vorschau, hier passt nur eine hinein.
+                        if (withScan && Feature.SHARED_LIST in data && '\n' in it.text.trim()) ui.sharedText.value = it.text.take(MAX_SHARED)
+                        else if (it.text.length <= if (multi) 600 else 120) field = it
+                    }, Modifier.weight(1f).focusRequester(focus),
                     placeholder = { Text(placeholder) }, singleLine = true, shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),

@@ -23,6 +23,8 @@ Mindestens Android 8.0.
 - Listen mit anderen Handys im selben WLAN abgleichen (Koppeln per QR-Code) oder als Datei schicken, etwa mit Quick Share
 - Ein Artikel kann in mehreren Läden stehen und ist nach einmal Abhaken überall erledigt
 - „2 l Milch, 6 Eier“ trägt zwei Artikel ein; ein Widget zeigt Offenes und führt direkt zum Eingabefeld
+- Geteilten Text übernehmen, etwa eine diktierte Liste von einem KI-Assistenten, mit Vorschau (`domain/SharedList.kt`)
+- Link zu einem Online-Shop am Artikel, auch über das Teilen-Menü des Shops; Seiten werden nie abgerufen
 - Vorlagen und Rezepte, umgerechnet auf die Personenzahl
 - Schlägt vor, was nach dem eigenen Rhythmus wieder fällig ist
 - „Gab's nicht“ schiebt einen Artikel beim Einkaufen zum nächsten Laden

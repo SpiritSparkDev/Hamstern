@@ -514,7 +514,7 @@ class RepositoryTest {
         repo.setItemDeleted(gone, true)
         repo.updateItem(
             milk,
-            ItemDraft("Milch", 1.5, "l", Catalog.categoryId("Milch und Sahne"), "Die \"gute\" mit Komma, bitte\nund Zeilenumbruch", Place(chainIds = setOf(Catalog.chainId("Lidl"))), true, data.persons.associate { it.id to 1.0 }),
+            ItemDraft("Milch", 1.5, "l", Catalog.categoryId("Milch und Sahne"), "Die \"gute\" mit Komma, bitte\nund Zeilenumbruch", Place(chainIds = setOf(Catalog.chainId("Lidl"))), true, data.persons.associate { it.id to 1.0 }, "https://example.org/milch?a=1&b=2"),
         )
         repo.assignBarcode("4000521006112", repo.createProduct("Puddingpulver", Catalog.categoryId("Backzutaten")))
         repo.saveChain(null, "Media Markt", setOf(Catalog.categoryId("Elektronik")))

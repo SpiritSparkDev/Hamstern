@@ -1,5 +1,6 @@
 package app.hamstern.ui
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -22,7 +23,9 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import app.hamstern.HamsternApp
 import app.hamstern.MainActivity
 import app.hamstern.R
@@ -233,6 +236,62 @@ class FeaturesFlowTest {
         waitFor("4000000000017")
         rule.onNodeWithText("Weiteren Barcode scannen").performScrollTo().performClick()
         waitFor("Barcodes für Mineralwasser")
+    }
+
+    private fun share(text: String, subject: String? = null) = rule.runOnUiThread {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, subject)
+        InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, send)
+    }
+
+    @Test fun `Produkt aus einem Online-Shop teilen`() {
+        start()
+        share("https://www.amazon.de/dp/B0TEST", subject = "Wasserfilter")
+        waitFor("Artikel mit Link")
+        shot("64-artikel-mit-link")
+        tap("Auf die Liste")
+        waitFor("amazon.de")
+        tap("Wasserfilter")
+        waitFor("Bei amazon.de öffnen")
+        rule.onNodeWithText("Bei amazon.de öffnen").performScrollTo()
+        shot("65-link")
+        rule.onNode(hasText("Link") and hasSetTextAction()).performTextReplacement("kein Link")
+        waitFor("Das ist keine Web-Adresse")
+        tapIcon("Zurück")
+
+        share("https://claude.ai/share/123")
+        waitFor("Das ist nur ein Link zum Chat")
+        tapIcon("Zurück")
+        waitFor("Noch zu verteilen")
+    }
+
+    @Test fun `Liste vom Assistenten teilen`() {
+        start()
+        type("Was brauchst du?", "Eier")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitUntilAtLeastOneExists(hasContentDescription("Eier abhaken"), 10_000)
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(app.packageName)
+        fun receivers() = app.packageManager.queryIntentActivities(send, 0).size
+        assertEquals(1, receivers())
+        send.putExtra(Intent.EXTRA_TEXT, "Hier ist deine Liste:\n\nKühlregal\n- 2 Liter Milch\n- 6 Eier\n- Butter (250 g)\n- Brot\n\nGuten Einkauf!")
+        rule.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, send) }
+        waitFor("Liste übernehmen")
+        waitFor("steht schon auf einer Liste")
+        shot("63-liste-uebernehmen")
+        tap("Brot")
+        tap("3 Artikel übernehmen")
+        waitFor("2 Artikel eingetragen. Schon notiert: Eier")
+        waitFor("250 g")
+        assertEquals(3, app.repository.data.value!!.undistributed.size)
+
+        // Eingefügt statt geteilt, dann verworfen
+        type("Was brauchst du?", "Reis\nMehl")
+        waitFor("2 Artikel übernehmen")
+        tapIcon("Zurück")
+        waitFor("Noch zu verteilen")
+        gone("Reis")
+
+        app.repository.preferences.setFeatures(listOf(Feature.SHARED_LIST), false)
+        rule.waitUntil(10_000) { receivers() == 0 }
     }
 
     @Test fun `Widget zeigt Offenes und öffnet das Eingabefeld`() {

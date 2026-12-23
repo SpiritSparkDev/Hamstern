@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,10 +45,12 @@ import app.hamstern.data.PriceEntry
 import app.hamstern.domain.UNIT_CHOICES
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.formatQuantity
+import app.hamstern.domain.hostOf
 import app.hamstern.domain.isMeasured
 import app.hamstern.domain.normalize
 import app.hamstern.domain.parseCents
 import app.hamstern.domain.parseQuantity
+import app.hamstern.domain.parseUrl
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryPickerSheet
@@ -85,6 +88,8 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     var requesters by rememberSaveable(stateSaver = SharesSaver) { mutableStateOf(row.item.let { data.more.wishes.requesters[it.id] }.orEmpty().associate { it.personId to it.share }) }
     var picking by rememberSaveable { mutableStateOf(false) }
 
+    var url by rememberSaveable { mutableStateOf(item.url.orEmpty()) }
+    val urlValid = url.isBlank() || parseUrl(url) != null
     var price by rememberSaveable { mutableStateOf("") }
 
     val priceValid = price.isBlank() || parseCents(price) != null
@@ -182,12 +187,25 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
 
             OutlinedTextField(note, { note = it.take(300) }, Modifier.fillMaxWidth(), label = { Text("Notiz") }, placeholder = { Text("Am liebsten die mit weniger Zucker") }, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences))
 
+            if (Feature.LINKS in data) {
+                val uris = LocalUriHandler.current
+                OutlinedTextField(
+                    url, { url = it.trim().take(2000) }, Modifier.fillMaxWidth(), label = { Text("Link") }, placeholder = { Text("Zum Beispiel zu Amazon") }, singleLine = true,
+                    isError = !urlValid, supportingText = if (urlValid) null else { { Text("Das ist keine Web-Adresse") } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+                parseUrl(url)?.let { link ->
+                    OutlinedButton({ runCatching { uris.openUri(link) }.onFailure { ui.message("Dafür ist kein Browser eingerichtet") } }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+                        Text("Bei ${hostOf(link)} öffnen")
+                    }
+                }
+            }
+
             data.person(item.addedBy)?.let {
                 Text("Eingetragen von ${if (it.id == data.meId) "dir" else it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         MainButton("Speichern", {
-            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, place, only, requesters)
+            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, place, only, requesters, url = parseUrl(url))
             val entry = parseCents(price)?.let { cents ->
                 PriceEntry(name, cents, if (isMeasured(unit)) parseQuantity(quantity) ?: 1.0 else 1.0, unit.takeIf(::isMeasured), itemId)
             }
@@ -198,7 +216,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                 if (entry != null) savePrices(listOf(entry), chainId, null)
             }
             ui.back()
-        }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid && priceValid)
+        }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && quantityValid && priceValid && urlValid)
     }
 
     if (creating) ListDialog(ui, null, { creating = false }) { id -> place = place.copy(occasionId = id) }

@@ -56,6 +56,7 @@ import app.hamstern.ui.lists.DistributeScreen
 import app.hamstern.ui.lists.HomeScreen
 import app.hamstern.ui.lists.ItemScreen
 import app.hamstern.ui.lists.ListScreen
+import app.hamstern.ui.lists.SharedListScreen
 import app.hamstern.ui.lists.ShopListsScreen
 import app.hamstern.ui.receipt.ManualPricesScreen
 import app.hamstern.ui.receipt.ReceiptCameraScreen
@@ -86,7 +87,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Was jeder Bildschirm braucht. Schreibvorgänge laufen im App-Scope und überleben das Verlassen des Bildschirms. */
-class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader, val focusEntry: MutableStateFlow<Boolean>) {
+class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader, val focusEntry: MutableStateFlow<Boolean>, val sharedText: MutableStateFlow<String?>) {
     fun run(block: suspend Repository.() -> Unit): Job = scope.launch { repo.block() }
 
     fun message(text: String, action: String? = null, onAction: suspend Repository.() -> Unit = {}) {
@@ -101,7 +102,11 @@ class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val
     }
 }
 
+/** Mehr liest Hamstern aus geteiltem Text nicht. */
+const val MAX_SHARED = 20_000
+
 object Routes {
+    const val SHARED_LIST = "shared-list"
     const val HOME = "home"
     const val STORES = "stores"
     const val STORE_ADMIN = "store-admin"
@@ -147,7 +152,7 @@ fun HamsternRoot(app: HamsternApp) {
     val data by repo.data.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
-    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar, app.receipts, app.focusEntry) }
+    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar, app.receipts, app.focusEntry, app.sharedText) }
     val current = data
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -158,9 +163,16 @@ fun HamsternRoot(app: HamsternApp) {
                 Main(ui, current)
                 IncomingFile(ui, app.incoming)
                 OpenRequest(ui, app.openShop)
+                OpenShared(ui)
             }
         }
     }
+}
+
+@Composable
+private fun OpenShared(ui: Ui) {
+    val text by ui.sharedText.collectAsStateWithLifecycle()
+    LaunchedEffect(text) { if (text != null) ui.nav.navigate(Routes.SHARED_LIST) { launchSingleTop = true } }
 }
 
 /** Knöpfe des Widgets. */
@@ -239,6 +251,7 @@ private fun Main(ui: Ui, data: AppData) {
                 composable("receipt-source/{ending}") { ReceiptSourceScreen(ui, data, it.arguments?.getString("ending") == "true") }
                 composable("receipt-camera/{ending}") { ReceiptCameraScreen(ui, it.arguments?.getString("ending") == "true") }
                 composable("receipt/{ending}") { ReceiptScreen(ui, data, it.arguments?.getString("ending") == "true") }
+                composable(Routes.SHARED_LIST) { SharedListScreen(ui, data) }
                 composable(Routes.FEATURES) { FeaturesScreen(ui, data) }
                 composable(Routes.SETTLEMENT) { SettlementScreen(ui, data) }
                 composable(Routes.TEMPLATES) { TemplatesScreen(ui, data) }

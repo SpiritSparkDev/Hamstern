@@ -207,6 +207,7 @@ data class ItemDraft(
     val onlyAtChain: Boolean = false,
     /** Person und Kostenanteil. */
     val requesters: Map<String, Double> = emptyMap(),
+    val url: String? = null,
 )
 
 /** Wohin ein Artikel gehört: höchstens ein Anlass, beliebig viele Läden. Beides leer = noch nicht verteilt. */
@@ -420,6 +421,17 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
     suspend fun addProduct(listId: String, product: Product, quantity: Double? = null, unit: String? = null): AddResult =
         add(listId, product.name, product, quantity, unit)
 
+    /** Ein Produkt aus einem Online-Shop. Steht der Name schon offen auf der Liste, bekommt er den Link dazu. */
+    suspend fun addLink(listId: String, name: String, url: String): String? = db.withTransaction {
+        val id = when (val result = add(listId, name.trim(), data.value?.products?.guess(name), null, null)) {
+            is AddResult.Added -> result.itemId
+            is AddResult.AlreadyOnList -> result.itemId
+            else -> return@withTransaction null
+        }
+        dao.item(id)?.let { dao.put(it.copy(url = url, updatedAt = now())) }
+        id
+    }
+
     /** Nur beim Topf: Wer "Milch" eintippt, soll erfahren, dass sie schon auf der Rewe-Liste steht. */
     fun elsewhere(listId: String, name: String): AddResult.OnOtherList? {
         val data = data.value ?: return null
@@ -505,6 +517,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
                 unit = draft.unit,
                 categoryId = draft.categoryId,
                 note = draft.note?.trim()?.ifEmpty { null },
+                url = draft.url,
                 onlyAtChain = draft.onlyAtChain,
                 updatedAt = now(),
             ),

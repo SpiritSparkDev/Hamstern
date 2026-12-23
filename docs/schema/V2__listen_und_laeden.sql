@@ -145,6 +145,7 @@ CREATE TABLE item (
     unit             VARCHAR(20),
     category_id      UUID REFERENCES category (id),
     note             VARCHAR(300),
+    url              VARCHAR(2000), -- Link zu einem Online-Shop, nur http(s)
     only_at_chain    BOOLEAN      NOT NULL DEFAULT FALSE,
     added_by         UUID REFERENCES person (id),
     checked          BOOLEAN      NOT NULL DEFAULT FALSE,

@@ -42,11 +42,11 @@ import app.hamstern.data.AppData
 import app.hamstern.data.Visibility
 import app.hamstern.data.isOccasion
 import app.hamstern.domain.ParsedEntry
-import app.hamstern.domain.formatNumber
 import app.hamstern.domain.formatQuantity
 import app.hamstern.domain.normalize
 import app.hamstern.domain.parseEntry
 import app.hamstern.domain.scaleQuantity
+import app.hamstern.domain.toText
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.CategoryTile
@@ -162,8 +162,8 @@ fun TemplateEditScreen(ui: Ui, data: AppData, id: String, listId: String) {
     var name by rememberSaveable { mutableStateOf(old?.template?.name ?: list?.name.orEmpty()) }
     var servings by rememberSaveable { mutableIntStateOf(old?.template?.servings ?: 4) }
     var text by rememberSaveable {
-        val rows = old?.items?.map { line(it.name, it.quantity, it.unit) }
-            ?: list?.let { l -> data.itemsFor(l).map { it.item }.distinctBy { normalize(it.name) }.map { line(it.name, it.quantity, it.unit) } }
+        val rows = old?.items?.map { ParsedEntry(it.name, it.quantity, it.unit).toText() }
+            ?: list?.let { l -> data.itemsFor(l).map { it.item }.distinctBy { normalize(it.name) }.map { ParsedEntry(it.name, it.quantity, it.unit).toText() } }
         mutableStateOf(rows.orEmpty().joinToString("\n"))
     }
     val entries = text.lines().map { it.trim().trimStart('-', '•', '*').trim() }.filter { it.isNotEmpty() }.map(::parseEntry)
@@ -189,7 +189,3 @@ fun TemplateEditScreen(ui: Ui, data: AppData, id: String, listId: String) {
         }, Modifier.fillMaxWidth().padding(16.dp), enabled = name.isNotBlank() && entries.isNotEmpty())
     }
 }
-
-/** So geschrieben, dass parseEntry es wieder versteht. */
-private fun line(name: String, quantity: Double?, unit: String?) =
-    if (quantity == null) name else "${formatNumber(quantity)} ${unit ?: "x"} $name"
