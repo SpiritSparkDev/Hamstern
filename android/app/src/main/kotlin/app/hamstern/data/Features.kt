@@ -31,6 +31,7 @@ enum class Feature(val group: FeatureGroup, val title: String, val text: String,
 
     REQUESTERS(FeatureGroup.TOGETHER, "Auf Wunsch von", "Hält fest, für wen ein Artikel ist"),
     SETTLEMENT(FeatureGroup.TOGETHER, "Abrechnung", "Rechnet aus, wer wem wie viel schuldet", "PRICES"),
+    SERVER(FeatureGroup.TOGETHER, "Eigener Server", "Gleicht von überall ab und nimmt Artikel von Claude und anderen Assistenten an"),
     SYNC(FeatureGroup.TOGETHER, "Abgleich im WLAN", "Hält die Listen gekoppelter Handys gleich"),
     LIVE(FeatureGroup.TOGETHER, "Gemeinsam einkaufen", "Zeigt, wer gerade einkauft und was schon im Wagen liegt", "SYNC"),
 

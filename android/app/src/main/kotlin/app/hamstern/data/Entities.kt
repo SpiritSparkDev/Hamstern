@@ -12,7 +12,7 @@ import java.time.Instant
 
 /*
  * Die Tabellen entsprechen eins zu eins dem PostgreSQL-Schema des Servers
- * (docs/schema/V2__listen_und_laeden.sql): gleiche Tabellen- und Spaltennamen, UUIDs als IDs.
+ * (server/src/main/resources/db/migration/V2__listen_und_laeden.sql): gleiche Tabellen- und Spaltennamen, UUIDs als IDs.
  * Die @SerialName-Werte sind deshalb immer der Spaltenname. Wer hier etwas ändert, ändert dort mit.
  *
  * Gelöscht wird nur über deleted_at, damit der Server Löschungen später mitbekommt.

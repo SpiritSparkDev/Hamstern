@@ -3,9 +3,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ["android/**", "docs/schema/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "server/**", "docs/schema/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["android/**", "docs/schema/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "server/**", "docs/schema/**", ".github/workflows/android.yml"]
 
 permissions:
   contents: read
@@ -29,8 +29,24 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      - name: Server starten
+        # Die App wird gegen den echten Server getestet, mit einem Assistenten, der etwas einträgt.
+        env:
+          PORT: 8090
+          PUBLIC_URL: http://localhost:8090
+          DATABASE_URL: jdbc:postgresql://localhost:5432/postgres
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: check
+          JWT_SECRET: nur-fuer-die-tests-in-der-ci-0123456789
+          DATA_DIR: ${{ runner.temp }}/hamstern
+        run: |
+          (cd server && ./gradlew installDist)
+          nohup server/build/install/hamstern-server/bin/hamstern-server > server.log 2>&1 &
+          curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://localhost:8090/health
       - name: Tests und APK
         working-directory: android
+        env:
+          HAMSTERN_TEST_SERVER: http://localhost:8090
         run: ./gradlew testDebugUnitTest assembleDebug
       - name: App-Export in PostgreSQL einspielen
         env:

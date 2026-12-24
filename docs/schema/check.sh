@@ -12,9 +12,8 @@ psql -q -d postgres -c "CREATE DATABASE $db"
 trap 'psql -q -d postgres -c "DROP DATABASE $db"' EXIT
 
 psql -q -v ON_ERROR_STOP=1 -d "$db" <<SQL
--- Aus V1 des Servers wird hier nur das Ziel des Fremdschlüssels gebraucht.
-CREATE TABLE app_user (id UUID PRIMARY KEY);
-\i V2__listen_und_laeden.sql
+\i ../../server/src/main/resources/db/migration/V1__accounts.sql
+\i ../../server/src/main/resources/db/migration/V2__listen_und_laeden.sql
 CREATE TEMP TABLE _raw (line_no serial, line text);
 \copy _raw (line) FROM '$export_file' WITH (FORMAT csv, DELIMITER E'\x01', QUOTE E'\x02')
 CREATE TEMP TABLE _export AS SELECT string_agg(line, E'\n' ORDER BY line_no)::jsonb AS doc FROM _raw;
@@ -26,11 +25,15 @@ DECLARE
     original jsonb;
     stored int;
     different int;
+    columns text;
 BEGIN
     FOR t, original IN SELECT key, value FROM _export, jsonb_each(doc -> 'tables') LOOP
         EXECUTE format('SELECT count(*) FROM %I', t) INTO stored;
+        -- space_id gibt es nur auf dem Server.
+        SELECT string_agg(quote_ident(column_name), ', ') INTO columns FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = t AND column_name <> 'space_id';
         -- Jede Zeile des Exports, durch die Spaltentypen gelesen, muss genau so gespeichert sein.
-        EXECUTE format('SELECT count(*) FROM (SELECT * FROM jsonb_populate_recordset(NULL::%I, \$1) EXCEPT SELECT * FROM %I) x', t, t)
+        EXECUTE format('SELECT count(*) FROM (SELECT %s FROM jsonb_populate_recordset(NULL::%I, \$1) EXCEPT SELECT %s FROM %I) x', columns, t, columns, t)
             INTO different USING original;
         IF stored <> jsonb_array_length(original) OR different > 0 THEN
             RAISE EXCEPTION 'Tabelle %: % Zeilen exportiert, % gespeichert, % abweichend', t, jsonb_array_length(original), stored, different;
@@ -38,9 +41,9 @@ BEGIN
         -- Umgekehrt darf der Export keine Spalte enthalten, die es in PostgreSQL nicht gibt, und keine auslassen.
         IF EXISTS (
             (SELECT jsonb_object_keys(r) FROM jsonb_array_elements(original) r)
-            EXCEPT (SELECT column_name::text FROM information_schema.columns WHERE table_name = t)
+            EXCEPT (SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = t)
         ) OR (stored > 0 AND EXISTS (
-            (SELECT column_name::text FROM information_schema.columns WHERE table_name = t)
+            (SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = t AND column_name <> 'space_id')
             EXCEPT (SELECT jsonb_object_keys(r) FROM jsonb_array_elements(original) r)
         )) THEN
             RAISE EXCEPTION 'Tabelle %: Spalten im Export und in PostgreSQL unterscheiden sich', t;

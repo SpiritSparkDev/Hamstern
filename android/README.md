@@ -1,7 +1,7 @@
 # Hamstern für Android
 
 Kotlin, Jetpack Compose, Room. Läuft vollständig ohne Server und spricht nur mit gekoppelten Handys
-im eigenen WLAN.
+im eigenen WLAN und, wenn man will, mit dem eigenen Hamstern-Server.
 Mindestens Android 8.0.
 
 ## Was schon geht
@@ -35,7 +35,19 @@ Mindestens Android 8.0.
 Zusatzfunktionen lassen sich unter Einstellungen > Funktionen einzeln oder gruppenweise abschalten (`data/Features.kt`).
 Abschalten blendet nur aus und gilt pro Gerät, Daten werden nicht gelöscht.
 
-Mit dem Server kommen: Konten, Abgleich von überall und im Hintergrund, Einladungen zu einzelnen Listen.
+Noch nicht gebaut: Abgleich im Hintergrund, Einladungen anderer Konten und zu einzelnen Listen.
+
+## Abgleich mit dem Server
+
+`sync/ServerSync.kt` läuft, solange die App offen ist. Eigene Änderungen gehen nach etwa zwei Sekunden hinaus, fremde
+kommen nach höchstens zehn Sekunden an, auch Artikel, die ein KI-Assistent einträgt. Ausgetauscht wird derselbe Export
+wie im WLAN, private Listen bleiben auf dem Handy. Verbunden wird nur über HTTPS.
+
+`ServerSyncTest` und `ServerFlowTest` sprechen mit einem echten Server und werden ohne ihn übersprungen:
+
+```bash
+HAMSTERN_TEST_SERVER=http://localhost:8080 ./gradlew testDebugUnitTest --tests '*Server*'
+```
 
 ## Abgleich im WLAN
 
@@ -48,7 +60,7 @@ privat stellt, holt sie von den anderen Geräten nicht zurück. Ab targetSdk 37 
 Berechtigung `ACCESS_LOCAL_NETWORK`.
 
 Gemeinsam einkaufen läuft über denselben Abgleich. Beide Handys brauchen also dasselbe WLAN oder den Hotspot von einem
-der beiden, und Hamstern muss auf beiden offen sein. Von überall geht es erst mit dem Server.
+der beiden, und Hamstern muss auf beiden offen sein. Von überall geht es mit dem Server.
 
 ## Abrechnung
 
@@ -93,7 +105,7 @@ Für eine richtige Veröffentlichung braucht es einen eigenen, geheimen Schlüss
 | `data` | Room-Tabellen, Repository, Startkatalog, Export und Import |
 | `domain` | Reine Logik ohne Android: Einkaufsfilter, Laufweg, Texteingabe, Produktsuche |
 | `receipt` | Kassenzettel lesen: PDF, Foto, Texterkennung |
-| `sync` | Abgleich von Handy zu Handy |
+| `sync` | Abgleich von Handy zu Handy und mit dem Server |
 | `widget` | Widget für den Startbildschirm |
 | `ui` | Compose-Bildschirme |
 

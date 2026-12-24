@@ -32,6 +32,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET fehlt in .env}
       PUBLIC_URL: https://${DOMAIN:?DOMAIN fehlt in .env}
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      # Nur Caddy erreicht den Server, deshalb darf er dessen Angabe zur IP des Anrufers glauben.
+      BEHIND_PROXY: "true"
     volumes:
       - uploads:/data
     # Kein Port nach außen: nur Caddy spricht mit dem Server.

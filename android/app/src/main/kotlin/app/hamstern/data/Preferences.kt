@@ -36,6 +36,17 @@ data class Links(
 @Serializable
 data class Peer(val personId: String, val name: String, val lastSync: Timestamp)
 
+/** Anmeldung am eigenen Server. Ohne [refreshToken] ist sie abgelaufen und braucht wieder das Passwort. */
+@Serializable
+data class ServerAccount(
+    val url: String,
+    val email: String,
+    val accessToken: String?,
+    val refreshToken: String?,
+    val expiresAt: Timestamp,
+    val lastSync: Timestamp? = null,
+)
+
 /** Gerätebezogene Werte, die nicht zum Server gehören. */
 class Preferences(context: Context) {
     private val prefs = context.getSharedPreferences("hamstern", Context.MODE_PRIVATE)
@@ -69,6 +80,18 @@ class Preferences(context: Context) {
         val links = change(_links.value)
         prefs.edit { putString(LINKS, json.encodeToString(links)) }
         _links.value = links
+    }
+
+    private val _server = MutableStateFlow(
+        prefs.getString(SERVER, null)?.let { runCatching { json.decodeFromString<ServerAccount>(it) }.getOrNull() },
+    )
+    val server: StateFlow<ServerAccount?> = _server
+
+    @Synchronized
+    fun updateServer(change: (ServerAccount?) -> ServerAccount?) {
+        val account = change(_server.value)
+        prefs.edit { if (account == null) remove(SERVER) else putString(SERVER, json.encodeToString(account)) }
+        _server.value = account
     }
 
     private val _off = MutableStateFlow(
@@ -115,6 +138,7 @@ class Preferences(context: Context) {
         const val SNOOZED = "snoozed"
         const val BACKUP = "backup"
         const val LINKS = "links"
+        const val SERVER = "server"
         const val ME = "me_id"
         const val SESSION = "session"
     }

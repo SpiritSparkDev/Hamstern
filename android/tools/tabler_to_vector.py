@@ -13,7 +13,7 @@ spray bath toilet-paper wash-machine device-laptop shirt paw pepper coffee beer 
 plant-2 leaf pig pizza bulb battery-2 shoe tools-kitchen-2 pill cake wheat sausage headphones hanger
 dental trash package plus check arrow-left chevron-right arrow-up arrow-down filter barcode basket
 list-check settings pencil dots-vertical map-pin building-store route eye eye-off download upload flag
-arrow-back-up circle-check bone""".split()
+arrow-back-up circle-check bone robot""".split()
 
 src, dst = map(pathlib.Path, sys.argv[1:3])
 for name in ICONS:

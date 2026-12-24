@@ -34,10 +34,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.lanSync.start()
+        app.serverSync.start()
     }
 
     override fun onStop() {
         app.lanSync.stop()
+        app.serverSync.stop()
         app.scope.launch { app.backup.run() }
         super.onStop()
     }

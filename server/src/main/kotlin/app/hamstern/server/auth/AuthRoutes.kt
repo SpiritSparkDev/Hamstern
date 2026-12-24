@@ -41,12 +41,10 @@ fun validatePassword(password: String) {
 fun Route.authRoutes(
     users: UserRepository,
     hasher: PasswordHasher,
+    passwords: PasswordCheck,
     tokens: TokenService,
     registrationCode: String?,
 ) {
-    // Wird bei unbekannter E-Mail geprüft, damit die Antwortzeit nichts verrät.
-    val dummyHash = hasher.hash("timing-dummy-password")
-
     route("/auth") {
         rateLimit(AUTH_RATE_LIMIT) {
             post("/register") {
@@ -75,14 +73,7 @@ fun Route.authRoutes(
 
             post("/login") {
                 val req = call.receive<LoginRequest>()
-                val user = users.findByEmail(normalizeEmail(req.email))
-                val ok = if (user != null) {
-                    hasher.verify(req.password, user.passwordHash)
-                } else {
-                    hasher.verify(req.password, dummyHash)
-                    false
-                }
-                if (!ok || user == null) throw unauthorized("invalid_credentials", "E-Mail oder Passwort falsch")
+                val user = passwords.check(req.email, req.password) ?: throw unauthorized("invalid_credentials", "E-Mail oder Passwort falsch")
                 val issued = tokens.issue(user.id)
                 call.respond(TokenResponse(issued.accessToken, issued.refreshToken, issued.expiresInSeconds, user.toDto()))
             }

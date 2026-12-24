@@ -1,15 +1,16 @@
 # Datenbankschema
 
-Die App speichert lokal in SQLite, der Server später in PostgreSQL, beide mit denselben Tabellen und Spalten.
+Die App speichert lokal in SQLite, der Server in PostgreSQL, beide mit denselben Tabellen und Spalten. Nur der Server
+hat zusätzlich überall `space_id`.
 
 | Datei | Zweck |
 |---|---|
-| `V2__listen_und_laeden.sql` | PostgreSQL-Schema, als nächste Flyway-Migration für den Server gedacht (V1 legt `app_user` und `refresh_token` an) |
-| `import.sql` | Spielt einen JSON-Export der App in eine leere Datenbank ein |
+| [`V2__listen_und_laeden.sql`](../../server/src/main/resources/db/migration/V2__listen_und_laeden.sql) | PostgreSQL-Schema, eine Flyway-Migration des Servers |
+| `import.sql` | Spielt einen JSON-Export der App in eine leere Datenbank ein, nur für die Prüfung |
 | `check.sh` | Prüft Schema und Export gegen ein echtes PostgreSQL, läuft auch in der CI |
 
 Die App-Seite steht in `android/app/src/main/kotlin/app/hamstern/data/Entities.kt`. Wer eine Seite ändert, ändert
-beide; `check.sh` schlägt sonst fehl.
+beide und dazu `server/.../sync/SyncTables.kt`; `check.sh` schlägt sonst fehl.
 
 ## Übertragung als JSON
 
@@ -28,6 +29,16 @@ beide; `check.sh` schlägt sonst fehl.
 Jeder Schlüssel unter `tables` ist ein Tabellenname, jedes Feld ein Spaltenname. Zeitpunkte sind ISO 8601 in UTC.
 PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
 
+Beim Abgleich (`POST /api/v1/sync`) schickt die App dasselbe Format ohne private Listen und bekommt den gemeinsamen
+Stand so zurück.
+
+## Trennung auf dem Server
+
+Startkategorien, Startketten und Katalogprodukte haben auf jedem Gerät dieselbe ID, und jeder Haushalt darf sie ändern.
+Deshalb gehört auf dem Server jede Zeile zu einem `space`, und `space_id` steckt in jedem Schlüssel und jedem Verweis.
+`space_member` verbindet ein Konto mit seinem `space`. Bisher hat jedes Konto einen eigenen; mehrere Handys teilen ihre
+Listen, indem sie dasselbe Konto benutzen. `space.revision` zählt jede Änderung.
+
 ## Regeln für den Abgleich
 
 - **IDs** sind UUIDs und entstehen auf dem Gerät. Startkategorien, Startketten und Katalogprodukte haben auf jedem
@@ -37,13 +48,16 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
 - **Löschen** setzt nur `deleted_at`, damit andere Geräte es mitbekommen.
 - **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`, `template_item`)
   gehören zu ihrer Elternzeile und werden mit ihr zusammen ersetzt. `household_member` wird nur ergänzt.
+- **Lose Verweise** (SQLite erzwingt sie nicht) leert der Server, oder er lässt die Zeile weg, wenn sie ohne das Ziel
+  keinen Sinn ergibt.
+- **Private Listen und Vorlagen** schickt die App nicht mit. Kommen doch welche an, verwirft sie der Server.
 - **Doppeltes zusammenlegen:** Bringen zwei Geräte je einen Haushalt, einen Topf oder eine gleichnamige Laden-Liste mit,
   bleibt der Haushalt mit der kleinsten ID und die älteste Liste. So kommen alle Geräte zum selben Ergebnis.
 
 ## Abweichungen vom Projektplan
 
 - **`person` statt `user`** bei allen Verweisen. Ohne Server gibt es noch keine Konten, und auch später kauft man für
-  Leute ohne Konto ein. `person.user_id` verknüpft beim ersten Anmelden mit `app_user`.
+  Leute ohne Konto ein. Welche Person zu welchem Konto gehört, steht in `space_member`; `person.user_id` bleibt leer.
 - **Keine Tabellen für gelernte Werte** (`zone_category`, `avg_position`, `seen_count`). Sie ergeben sich vollständig aus
   `walk` und `walk_event`. Die Reihenfolge entsteht aus paarweisen Vergleichen statt aus der mittleren Position, damit
   ein kurzer Einkauf im hinteren Teil des Ladens sie nicht verschiebt.
@@ -65,4 +79,4 @@ PostgreSQL liest das direkt mit `jsonb_populate_recordset`.
   zählt für alle), `price`, `item_requester.share` und `payment`. Von Hand eingetragene Preise nach einem Einkauf bilden
   einen `receipt` mit `source = 'manual'`. Vor `household_member.joined_at` zahlt niemand mit.
 - **Kein Eintrag für abgeschaltete Funktionen und Sicherungen.** Das sind Einstellungen des Geräts.
-- `list_member` und `invite` gibt es nur auf dem Server.
+- `list_member` und `invite` kommen mit den Einladungen in einer späteren Migration.

@@ -29,7 +29,8 @@ data class IssuedTokens(val accessToken: String, val refreshToken: String, val e
  * Kurzlebiges Access-Token (JWT) plus langlebiges Refresh-Token.
  * Refresh-Tokens werden nur als SHA-256-Hash gespeichert und bei jeder Nutzung rotiert.
  * Wird ein bereits rotiertes Token erneut benutzt, gilt es als gestohlen und alle
- * Sitzungen des Kontos werden beendet.
+ * Sitzungen des Kontos werden beendet. Ausnahme: Hat noch niemand den Nachfolger benutzt,
+ * ist nur die Antwort unterwegs verloren gegangen, etwa im Funkloch vor dem Laden.
  */
 class TokenService(
     private val config: JwtConfig,
@@ -63,7 +64,7 @@ class TokenService(
                 .singleOrNull() ?: throw unauthorized("invalid_refresh_token", "Sitzung ungültig")
             val userId = row[RefreshTokens.userId]
             val now = now()
-            if (row[RefreshTokens.revokedAt] != null) {
+            if (row[RefreshTokens.revokedAt] != null && !revokeUnusedSuccessor(row[RefreshTokens.replacedBy])) {
                 // Wiederverwendung eines alten Tokens: alle Sitzungen beenden.
                 revokeAllInternal(userId)
                 commit()
@@ -95,6 +96,10 @@ class TokenService(
             it[revokedAt] = now()
         }
     }
+
+    /** Damit bleibt immer nur ein Token gültig: Kommt der Nachfolger doch noch, fällt der Missbrauch auf. */
+    private fun revokeUnusedSuccessor(id: UUID?): Boolean = id != null &&
+        RefreshTokens.update({ (RefreshTokens.id eq id) and RefreshTokens.revokedAt.isNull() }) { it[revokedAt] = now() } == 1
 
     private fun insertRefresh(userId: UUID, token: String): UUID {
         val id = UUID.randomUUID()

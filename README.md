@@ -8,14 +8,17 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
 |---|---|
 | `server/` | Ktor-Server (Kotlin, JVM 21), PostgreSQL über Exposed + Flyway |
 | `deploy/` | Docker Compose mit PostgreSQL und Caddy (automatisches HTTPS), Backup-Skript |
-| `android/` | folgt in Phase 2 |
+| `android/` | Android-App (Kotlin, Compose), läuft auch ganz ohne Server |
+| `docs/schema/` | Gemeinsames Datenbankschema von App und Server |
 
-## Stand: Phase 1 (Server-Grundgerüst)
+## Was der Server kann
 
 - Konten: Registrieren, Anmelden, Abmelden, Profil (Name, Profilfoto), Passwort ändern, Konto löschen
 - Passwörter als Argon2id-Hash, Access-Token (JWT, 15 Min.) plus rotierendes Refresh-Token (60 Tage)
   mit Erkennung gestohlener Tokens
 - Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
+- Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
+- Anbindung für KI-Assistenten: „Setz Toast und Sahne auf die Einkaufsliste“ (MCP mit OAuth 2.1)
 - Profilfotos werden neu kodiert (entfernt EXIF/GPS) und auf 512 px verkleinert
 - Rate-Limit auf Anmelde-Endpunkten, Health-Check unter `/health`
 
@@ -52,6 +55,27 @@ Wiederherstellen: `docker compose exec -T db pg_restore -U hamstern -d hamstern 
 > Läuft auf dem Server schon ein Reverse Proxy (nginx, Traefik …) auf 80/443, den `caddy`-Dienst
 > weglassen und den bestehenden Proxy auf den Container `server:8080` zeigen lassen.
 
+Zeigt ein eigener Proxy auf den Server, muss er auch `/mcp`, `/oauth/` und `/.well-known/` durchreichen und
+`X-Forwarded-For` setzen. Dann `BEHIND_PROXY=true` lassen; ist der Server direkt erreichbar, muss es `false` sein.
+
+## App und Assistenten verbinden
+
+1. In der App unter Einstellungen > Server und Assistenten die Domain eintragen und ein Konto anlegen. Weitere Handys
+   melden sich mit demselben Konto an.
+2. Die Adresse für Assistenten ist `https://<deine-domain>/mcp`. Sie steht auch in der App zum Kopieren.
+
+| Assistent | So geht es (Stand Dezember 2026) |
+|---|---|
+| Claude | Im Browser unter Connectors einen eigenen Connector („Add custom connector“) mit der Adresse anlegen. Geht in jedem Tarif, kostenlos mit einem Connector, und danach auch in der Handy-App. [Anleitung](https://support.claude.com/en/articles/11175166) |
+| ChatGPT | Eigene Verbindungen, die etwas eintragen dürfen, gibt es nur in Business, Enterprise und Edu und nur im Browser. [Anleitung](https://help.openai.com/en/articles/12584461) |
+| Gemini | Eigene Verbindungen gibt es bisher nur in den USA und auf Englisch. [Anleitung](https://support.google.com/gemini/answer/17209137) |
+
+Für ChatGPT und Gemini bleibt sonst der Weg über „Teilen“ in der App des Assistenten und dann Hamstern.
+
+Der Assistent öffnet eine Seite des eigenen Servers, auf der man mit E-Mail und Passwort zustimmt. Er sieht nur die
+gemeinsamen Listen. Trennen geht jederzeit in der App. Eine Firewall muss Aufrufe der Assistenten durchlassen, Claude
+kommt aus `160.79.104.0/21`.
+
 ## Lokal entwickeln
 
 ```bash
@@ -62,4 +86,4 @@ JWT_SECRET=$(openssl rand -base64 48) ./gradlew run
 ```
 
 Umgebungsvariablen des Servers: `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `JWT_SECRET` (≥ 32 Zeichen),
-`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `PORT`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`.
+`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `PORT`, `BEHIND_PROXY`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`.

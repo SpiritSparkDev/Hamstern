@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "app.hamstern"
-version = "0.1.0"
+version = "0.2.0"
 
 val ktorVersion = "3.6.3"
 val exposedVersion = "1.6.2"
@@ -33,6 +33,7 @@ dependencies {
     implementation("io.ktor:ktor-server-call-logging:$ktorVersion")
     implementation("io.ktor:ktor-server-default-headers:$ktorVersion")
     implementation("io.ktor:ktor-server-rate-limit:$ktorVersion")
+    implementation("io.ktor:ktor-server-forwarded-header:$ktorVersion")
 
     implementation("org.jetbrains.exposed:exposed-core:$exposedVersion")
     implementation("org.jetbrains.exposed:exposed-jdbc:$exposedVersion")

@@ -6,10 +6,13 @@ import app.hamstern.server.api.DeleteAccountRequest
 import app.hamstern.server.api.UpdateProfileRequest
 import app.hamstern.server.api.badRequest
 import app.hamstern.server.api.unauthorized
+import app.hamstern.server.assistants.GrantService
 import app.hamstern.server.auth.PasswordHasher
 import app.hamstern.server.auth.TokenService
 import app.hamstern.server.auth.validateName
 import app.hamstern.server.auth.validatePassword
+import app.hamstern.server.db.Db
+import app.hamstern.server.sync.deleteAbandonedSpaces
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -32,30 +35,32 @@ const val MAX_AVATAR_BYTES = 5L * 1024 * 1024
 fun ApplicationCall.userId(): UUID =
     principal<JWTPrincipal>()?.subject?.let(UUID::fromString) ?: throw unauthorized()
 
+suspend fun ApplicationCall.currentUser(users: UserRepository): User = users.findById(userId()) ?: throw unauthorized()
+
 /** Routen für das eigene Konto. Muss innerhalb von authenticate { } liegen. */
 fun Route.userRoutes(
     users: UserRepository,
     hasher: PasswordHasher,
     tokens: TokenService,
     avatars: AvatarStorage,
+    grants: GrantService,
+    db: Db,
 ) {
-    suspend fun ApplicationCall.currentUser(): User = users.findById(userId()) ?: throw unauthorized()
-
     route("/me") {
         get {
-            call.respond(call.currentUser().toDto())
+            call.respond(call.currentUser(users).toDto())
         }
 
         patch {
             val req = call.receive<UpdateProfileRequest>()
             val id = call.userId()
             users.updateName(id, validateName(req.name))
-            call.respond(call.currentUser().toDto())
+            call.respond(call.currentUser(users).toDto())
         }
 
         post("/password") {
             val req = call.receive<ChangePasswordRequest>()
-            val user = call.currentUser()
+            val user = call.currentUser(users)
             if (!hasher.verify(req.currentPassword, user.passwordHash)) {
                 throw ApiException(HttpStatusCode.Forbidden, "invalid_credentials", "Aktuelles Passwort falsch")
             }
@@ -63,6 +68,7 @@ fun Route.userRoutes(
             users.updatePasswordHash(user.id, hasher.hash(req.newPassword))
             // Alle anderen Sitzungen beenden; die App meldet sich danach neu an.
             tokens.revokeAll(user.id)
+            grants.revokeAll(user.id)
             call.respond(HttpStatusCode.NoContent)
         }
 
@@ -72,17 +78,17 @@ fun Route.userRoutes(
             if (length > MAX_AVATAR_BYTES) {
                 throw ApiException(HttpStatusCode.PayloadTooLarge, "image_too_large", "Bild ist größer als 5 MB")
             }
-            val user = call.currentUser()
+            val user = call.currentUser(users)
             val bytes = call.receive<ByteArray>()
             if (bytes.isEmpty()) throw badRequest("invalid_image", "Leeres Bild")
             val fileName = avatars.save(user.id, bytes)
             users.updateAvatarPath(user.id, fileName)
             user.avatarPath?.let { avatars.delete(it) }
-            call.respond(call.currentUser().toDto())
+            call.respond(call.currentUser(users).toDto())
         }
 
         delete("/avatar") {
-            val user = call.currentUser()
+            val user = call.currentUser(users)
             users.updateAvatarPath(user.id, null)
             user.avatarPath?.let { avatars.delete(it) }
             call.respond(HttpStatusCode.NoContent)
@@ -91,11 +97,12 @@ fun Route.userRoutes(
         // DSGVO: Konto samt Profilfoto vollständig löschen.
         delete {
             val req = call.receive<DeleteAccountRequest>()
-            val user = call.currentUser()
+            val user = call.currentUser(users)
             if (!hasher.verify(req.password, user.passwordHash)) {
                 throw ApiException(HttpStatusCode.Forbidden, "invalid_credentials", "Passwort falsch")
             }
             users.delete(user.id)
+            db.deleteAbandonedSpaces()
             user.avatarPath?.let { avatars.delete(it) }
             call.respond(HttpStatusCode.NoContent)
         }

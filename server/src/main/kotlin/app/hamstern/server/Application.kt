@@ -2,11 +2,21 @@ package app.hamstern.server
 
 import app.hamstern.server.api.HealthResponse
 import app.hamstern.server.api.installErrorHandling
+import app.hamstern.server.assistants.ASSISTANT_RATE_LIMIT
+import app.hamstern.server.assistants.GrantService
+import app.hamstern.server.assistants.ListService
+import app.hamstern.server.assistants.McpServer
+import app.hamstern.server.assistants.assistantRoutes
+import app.hamstern.server.assistants.mcpRoutes
+import app.hamstern.server.assistants.oauthRoutes
 import app.hamstern.server.auth.AUTH_RATE_LIMIT
+import app.hamstern.server.auth.PasswordCheck
 import app.hamstern.server.auth.PasswordHasher
 import app.hamstern.server.auth.TokenService
 import app.hamstern.server.auth.authRoutes
 import app.hamstern.server.db.Db
+import app.hamstern.server.sync.SyncService
+import app.hamstern.server.sync.syncRoutes
 import app.hamstern.server.users.AvatarStorage
 import app.hamstern.server.users.UserRepository
 import app.hamstern.server.users.userRoutes
@@ -24,6 +34,7 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.defaultheaders.DefaultHeaders
+import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
 import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.ratelimit.RateLimit
 import io.ktor.server.request.path
@@ -34,7 +45,7 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
-const val API_VERSION = "0.1.0"
+const val API_VERSION = "0.2.0"
 
 fun main() {
     val config = AppConfig.fromEnv()
@@ -54,7 +65,12 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
     val tokens = TokenService(config.jwt, config.refreshTokenTtl, db)
     val users = UserRepository(db)
     val avatars = AvatarStorage(config.dataDir)
+    val passwords = PasswordCheck(users, hasher)
+    val sync = SyncService(db)
+    val grants = GrantService(db, config.refreshTokenTtl)
+    val mcp = McpServer(ListService(db))
 
+    if (config.behindProxy) install(XForwardedHeaders) { useLastProxy() }
     install(DefaultHeaders) { header("X-Content-Type-Options", "nosniff") }
     install(CallLogging) {
         // Keine Tokens, Passwörter oder Bodies loggen, nur Methode, Pfad und Status.
@@ -69,6 +85,10 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
         register(AUTH_RATE_LIMIT) {
             rateLimiter(limit = 10, refillPeriod = 1.minutes)
             // Hinter Caddy liefert origin.remoteHost die echte Client-IP (X-Forwarded-For).
+            requestKey { it.request.origin.remoteHost }
+        }
+        register(ASSISTANT_RATE_LIMIT) {
+            rateLimiter(limit = 120, refillPeriod = 1.minutes)
             requestKey { it.request.origin.remoteHost }
         }
     }
@@ -88,10 +108,14 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
                 HealthResponse(if (dbOk) "ok" else "degraded", if (dbOk) "ok" else "down", API_VERSION),
             )
         }
+        oauthRoutes(config.publicUrl, passwords, grants)
+        mcpRoutes(config.publicUrl, grants, mcp)
         route("/api/v1") {
-            authRoutes(users, hasher, tokens, config.registrationCode)
+            authRoutes(users, hasher, passwords, tokens, config.registrationCode)
             authenticate("jwt") {
-                userRoutes(users, hasher, tokens, avatars)
+                userRoutes(users, hasher, tokens, avatars, grants, db)
+                syncRoutes(users, sync)
+                assistantRoutes(config.publicUrl, users, grants)
             }
         }
     }

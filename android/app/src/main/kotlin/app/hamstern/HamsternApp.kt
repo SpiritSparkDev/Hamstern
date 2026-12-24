@@ -11,6 +11,7 @@ import app.hamstern.data.Preferences
 import app.hamstern.data.Repository
 import app.hamstern.receipt.ReceiptReader
 import app.hamstern.sync.LanSync
+import app.hamstern.sync.ServerSync
 import app.hamstern.widget.keepWidgetFresh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ class HamsternApp : Application() {
     val repository by lazy { Repository(db, Preferences(this), scope) }
 
     val lanSync by lazy { LanSync(this, repository, scope) }
+    val serverSync by lazy { ServerSync(repository, scope) }
 
     /** Liest Kassenzettel auf dem Gerät, ohne Netz. */
     val receipts by lazy { ReceiptReader(this, scope) }

@@ -9,6 +9,7 @@ import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import java.sql.Connection
 
 class Db(config: DbConfig) : AutoCloseable {
     val dataSource = HikariDataSource(
@@ -35,6 +36,22 @@ class Db(config: DbConfig) : AutoCloseable {
     /** Führt [block] in einer Transaktion auf dem IO-Dispatcher aus. */
     suspend fun <T> tx(block: JdbcTransaction.() -> T): T =
         withContext(Dispatchers.IO) { transaction(database) { block() } }
+
+    /**
+     * Wie [tx], aber mit reinem SQL. READ COMMITTED, damit nach dem Warten auf eine Zeilensperre der neueste
+     * Stand zu sehen ist.
+     */
+    suspend fun <T> sql(block: Connection.() -> T): T = withContext(Dispatchers.IO) {
+        dataSource.connection.use { c ->
+            c.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
+            try {
+                c.block().also { c.commit() }
+            } catch (e: Throwable) {
+                c.rollback()
+                throw e
+            }
+        }
+    }
 
     fun isHealthy(): Boolean = runCatching {
         dataSource.connection.use { it.isValid(2) }

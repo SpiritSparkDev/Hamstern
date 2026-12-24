@@ -1,0 +1,123 @@
+package app.hamstern.sync
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.hamstern.data.AppData
+import app.hamstern.data.Feature
+import app.hamstern.data.HamsternDb
+import app.hamstern.data.Preferences
+import app.hamstern.data.Repository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.time.Instant
+import java.util.UUID
+
+private const val PASSWORD = "geheim-genug-123"
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [36], application = android.app.Application::class)
+class ServerSyncTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val databases = mutableListOf<HamsternDb>()
+    private val email = "app-${UUID.randomUUID()}@example.org"
+
+    @After fun tearDown() {
+        scope.cancel()
+        databases.forEach { it.close() }
+    }
+
+    private suspend fun device(name: String): Repository {
+        context.getSharedPreferences("hamstern", Context.MODE_PRIVATE).edit().clear().commit()
+        val db = Room.inMemoryDatabaseBuilder(context, HamsternDb::class.java).build().also(databases::add)
+        return Repository(db, Preferences(context), scope).also { it.prepare(); it.createMe(name) }
+    }
+
+    private suspend fun Repository.await(what: (AppData) -> Boolean): AppData = withTimeout(20_000) { data.first { it?.inbox != null && what(it) }!! }
+    private fun AppData.has(name: String) = items.any { it.item.name == name }
+
+    @Test fun `Adressen`() {
+        assertEquals("https://hamstern.example.org", ServerApi.normalizeUrl(" Hamstern.Example.org/ "))
+        assertEquals("https://example.org:8443/liste", ServerApi.normalizeUrl("https://example.org:8443/liste"))
+        assertEquals("https://example.org", ServerApi.normalizeUrl("https://example.org/mcp"))
+        assertEquals("http://localhost:8080", ServerApi.normalizeUrl("http://localhost:8080"))
+        // Passwort und Listen gehen nie unverschlüsselt durchs Netz.
+        assertNull(ServerApi.normalizeUrl("http://example.org"))
+        assertNull(ServerApi.normalizeUrl("https://jemand@example.org"))
+        assertNull(ServerApi.normalizeUrl("ftp://example.org"))
+        assertNull(ServerApi.normalizeUrl("mein server"))
+        assertNull(ServerApi.normalizeUrl(""))
+    }
+
+    @Test fun `zwei Handys und ein Assistent am selben Server`() = runBlocking {
+        assumeTrue(testServer != null)
+        val url = testServer!!
+        val andre = device("André")
+        andre.quickAdd(andre.await { true }.inbox!!.id, "Milch")
+        val secret = andre.saveList(null, "Geschenke", null, private = true)
+        andre.quickAdd(secret, "Ring")
+        val first = ServerSync(andre, scope)
+        first.register(url, email, PASSWORD, "")
+        assertTrue(first.problem, first.syncNow())
+
+        val mia = device("Mia")
+        mia.quickAdd(mia.await { true }.inbox!!.id, "Brot")
+        val second = ServerSync(mia, scope)
+        second.login(url, email, PASSWORD)
+        try {
+            first.start()
+            second.start()
+            // Aus zwei Haushalten und zwei Töpfen wird je einer, von selbst und auf beiden Handys derselbe.
+            val a = andre.await { it.has("Brot") && it.persons.size == 2 }
+            val b = mia.await { it.has("Milch") && it.inbox!!.id == a.inbox!!.id }
+            assertFalse(b.has("Ring"))
+            assertTrue(b.lists.none { it.name == "Geschenke" })
+
+            TestAssistant(url, email, PASSWORD).call("add_items", """{"items":[{"name":"Toast"},{"name":"Sahne","quantity":2,"unit":"Becher"}]}""")
+            val dictated = andre.await { it.has("Toast") && it.has("Sahne") }.items.first { it.item.name == "Sahne" }.item
+            assertEquals("Becher", dictated.unit)
+            mia.await { it.has("Toast") }
+
+            // Abgelaufenes Token wird unbemerkt erneuert.
+            andre.preferences.updateServer { it?.copy(expiresAt = Instant.EPOCH) }
+            assertEquals(listOf("Claude"), first.assistants().assistants.map { it.name })
+            first.removeAssistant(first.assistants().assistants.single().id)
+            assertTrue(first.assistants().assistants.isEmpty())
+
+            // Was kurz vor dem Schließen eingetippt wurde, kommt noch an.
+            andre.quickAdd(a.inbox!!.id, "Kaffee")
+            first.stop()
+            mia.await { it.has("Kaffee") }
+        } finally {
+            first.stop()
+            second.stop()
+        }
+
+        first.logout()
+        assertNull(andre.preferences.server.value)
+        assertTrue(andre.await { true }.has("Toast"))
+        val wrong = assertThrows(ServerException::class.java) { runBlocking { first.login(url, email, "falsch-falsch") } }
+        assertEquals("invalid_credentials", wrong.code)
+
+        // Abgeschaltet spricht die App nicht mehr mit dem Server.
+        mia.preferences.setFeatures(listOf(Feature.SERVER), false)
+        assertFalse(Feature.SERVER in mia.preferences.features.value)
+    }
+}

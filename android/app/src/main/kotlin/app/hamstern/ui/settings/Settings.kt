@@ -47,6 +47,7 @@ import app.hamstern.data.AppData
 import app.hamstern.data.BackupState
 import app.hamstern.data.Feature
 import app.hamstern.data.ImportException
+import app.hamstern.data.ServerAccount
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.Avatar
@@ -114,6 +115,7 @@ fun SettingsScreen(ui: Ui, data: AppData) {
         }
     }
     val backup by ui.repo.preferences.backup.collectAsStateWithLifecycle()
+    val server by ui.repo.preferences.server.collectAsStateWithLifecycle()
     val import = rememberImport(ui) { ui.message(it ?: "Sicherung eingespielt") }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -139,13 +141,14 @@ fun SettingsScreen(ui: Ui, data: AppData) {
                     }
                 }
                 Text(
-                    "Personen kannst du bei „Auf Wunsch von“ auswählen. Damit andere die Listen auf ihrem eigenen Handy haben, kopple es unten.",
+                    "Personen kannst du bei „Auf Wunsch von“ auswählen. Damit andere die Listen auf ihrem eigenen Handy haben, kopple es unten oder melde es am selben Server an.",
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             item {
                 SectionTitle("Gemeinsam nutzen", Modifier.padding(top = 10.dp))
                 Panel {
+                    if (Feature.SERVER in data) ActionRow(R.drawable.ic_robot, "Server und Assistenten", serverNote(server)) { ui.nav.navigate(Routes.SERVER) }
                     ActionRow(R.drawable.ic_device_mobile, "Andere Handys", "Listen im WLAN abgleichen oder per Quick Share schicken") { ui.nav.navigate(Routes.SYNC) }
                     if (Feature.SETTLEMENT in data) ActionRow(R.drawable.ic_coins, "Abrechnung", "Wer wem wie viel schuldet") { ui.nav.navigate(Routes.SETTLEMENT) }
                 }
@@ -157,7 +160,7 @@ fun SettingsScreen(ui: Ui, data: AppData) {
                     ActionRow(R.drawable.ic_upload, "Sicherung einspielen", "Ergänzt deine Daten, die jeweils neuere Änderung gilt", import)
                 }
                 Text(
-                    backupNote(Feature.BACKUP in data, backup),
+                    backupNote(Feature.BACKUP in data, backup, server != null),
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -191,8 +194,14 @@ fun ActionRow(icon: Int, title: String, text: String, onClick: () -> Unit) {
 private val BACKUP_TIME = DateTimeFormatter.ofPattern("d.M.yyyy, HH:mm")
 private val BACKUP_PLACE = if (Build.VERSION.SDK_INT >= 29) "im Ordner Download/Hamstern" else "im Ordner der App. Wird Hamstern gelöscht, ist sie weg. Speichere deshalb ab und zu selbst eine"
 
-private fun backupNote(on: Boolean, state: BackupState): String {
-    val base = "Deine Daten liegen nur auf deinen eigenen Geräten. "
+private fun serverNote(account: ServerAccount?): String = when {
+    account == null -> "Von überall abgleichen und Artikel von Claude eintragen lassen"
+    account.refreshToken == null -> "Bitte neu anmelden"
+    else -> "Verbunden als ${account.email}"
+}
+
+private fun backupNote(on: Boolean, state: BackupState, server: Boolean): String {
+    val base = if (server) "Deine gemeinsamen Listen liegen auch auf deinem Server, private nur auf diesem Handy. " else "Deine Daten liegen nur auf deinen eigenen Geräten. "
     val last = state.lastAt?.let { "Letzte automatische Sicherung: ${BACKUP_TIME.format(it.atZone(ZoneId.systemDefault()))}, $BACKUP_PLACE." }
     return base + when {
         !on -> "Die automatische Sicherung ist aus. Speichere ab und zu selbst eine."

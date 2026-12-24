@@ -51,6 +51,7 @@ import app.hamstern.data.AppData
 import app.hamstern.data.Repository
 import app.hamstern.receipt.ReceiptReader
 import app.hamstern.sync.LanSync
+import app.hamstern.sync.ServerSync
 import app.hamstern.ui.components.Ic
 import app.hamstern.ui.lists.DistributeScreen
 import app.hamstern.ui.lists.HomeScreen
@@ -76,6 +77,7 @@ import app.hamstern.ui.stores.ChainScreen
 import app.hamstern.ui.stores.LayoutScreen
 import app.hamstern.ui.stores.StoresScreen
 import app.hamstern.ui.sync.IncomingFile
+import app.hamstern.ui.sync.ServerScreen
 import app.hamstern.ui.sync.SyncScanScreen
 import app.hamstern.ui.sync.SyncScreen
 import app.hamstern.ui.templates.TemplateEditScreen
@@ -87,7 +89,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Was jeder Bildschirm braucht. Schreibvorgänge laufen im App-Scope und überleben das Verlassen des Bildschirms. */
-class Ui(val repo: Repository, val sync: LanSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader, val focusEntry: MutableStateFlow<Boolean>, val sharedText: MutableStateFlow<String?>) {
+class Ui(val repo: Repository, val sync: LanSync, val server: ServerSync, val scope: CoroutineScope, val nav: NavHostController, val snackbar: SnackbarHostState, val receipts: ReceiptReader, val focusEntry: MutableStateFlow<Boolean>, val sharedText: MutableStateFlow<String?>) {
     fun run(block: suspend Repository.() -> Unit): Job = scope.launch { repo.block() }
 
     fun message(text: String, action: String? = null, onAction: suspend Repository.() -> Unit = {}) {
@@ -114,6 +116,7 @@ object Routes {
     const val LICENSES = "licenses"
     const val SYNC = "sync"
     const val SYNC_SCAN = "sync-scan"
+    const val SERVER = "server"
     const val DISTRIBUTE = "distribute"
     const val SHOP_START = "shop-start"
     const val SHOP = "shop"
@@ -152,7 +155,7 @@ fun HamsternRoot(app: HamsternApp) {
     val data by repo.data.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
-    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.scope, nav, snackbar, app.receipts, app.focusEntry, app.sharedText) }
+    val ui = remember(repo, nav) { Ui(repo, app.lanSync, app.serverSync, app.scope, nav, snackbar, app.receipts, app.focusEntry, app.sharedText) }
     val current = data
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -239,6 +242,7 @@ private fun Main(ui: Ui, data: AppData) {
                 composable(Routes.LICENSES) { LicensesScreen(ui) }
                 composable(Routes.SYNC) { SyncScreen(ui) }
                 composable(Routes.SYNC_SCAN) { SyncScanScreen(ui) }
+                composable(Routes.SERVER) { ServerScreen(ui) }
                 composable(Routes.DISTRIBUTE) { DistributeScreen(ui, data) }
                 composable(Routes.SHOP_START) { ShopStartScreen(ui, data) }
                 composable(Routes.SHOP) { ShopScreen(ui, data) }

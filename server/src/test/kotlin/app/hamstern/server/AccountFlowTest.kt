@@ -107,11 +107,30 @@ class AccountFlowTest {
         val second = refresh(first.refreshToken).body<TokenResponse>()
         assertNotEquals(first.refreshToken, second.refreshToken)
 
-        // Altes Token nochmal benutzen -> alle Sitzungen beendet
+        // Antwort verloren: Das alte Token geht noch, solange niemand das neue benutzt hat.
+        val again = refresh(first.refreshToken).body<TokenResponse>()
+        val third = refresh(again.refreshToken).body<TokenResponse>()
+
+        // Danach nochmal benutzen -> alle Sitzungen beendet
         val reuse = refresh(first.refreshToken)
         assertEquals(HttpStatusCode.Unauthorized, reuse.status)
         assertEquals("refresh_token_reused", reuse.body<ErrorResponse>().error)
-        assertEquals(HttpStatusCode.Unauthorized, refresh(second.refreshToken).status)
+        assertEquals(HttpStatusCode.Unauthorized, refresh(third.refreshToken).status)
+    }
+
+    @Test
+    fun `a replaced successor ends all sessions`() = withApp { client ->
+        val first = client.register(uniqueEmail()).body<TokenResponse>()
+
+        suspend fun refresh(token: String) = client.post("/api/v1/auth/refresh") {
+            contentType(ContentType.Application.Json)
+            setBody(RefreshRequest(token))
+        }
+
+        val second = refresh(first.refreshToken).body<TokenResponse>()
+        val thief = refresh(first.refreshToken).body<TokenResponse>()
+        assertEquals("refresh_token_reused", refresh(second.refreshToken).body<ErrorResponse>().error)
+        assertEquals(HttpStatusCode.Unauthorized, refresh(thief.refreshToken).status)
     }
 
     @Test
