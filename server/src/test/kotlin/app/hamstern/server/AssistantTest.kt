@@ -1,0 +1,295 @@
+package app.hamstern.server
+
+import app.hamstern.server.api.TokenResponse
+import app.hamstern.server.assistants.AssistantsResponse
+import app.hamstern.server.assistants.isAllowedRedirect
+import app.hamstern.server.db.exec
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.delete
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
+import io.ktor.http.content.TextContent
+import io.ktor.http.parameters
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.security.MessageDigest
+import java.util.Base64
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+private const val VERIFIER = "ein-langer-zufaelliger-text-mit-mehr-als-43-zeichen-1234"
+private const val MODERN = "2026-07-28"
+
+class AssistantTest {
+    private val phone = TestPhone()
+    private val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(VERIFIER.toByteArray()))
+
+    private suspend fun HttpResponse.json(): JsonObject = Json.parseToJsonElement(bodyAsText()).jsonObject
+    private fun raw(text: String) = TextContent(text, ContentType.Application.Json)
+
+    private suspend fun HttpClient.registerClient(redirect: String = CALLBACK, name: String = "Claude") =
+        post("/oauth/register") { setBody(raw("""{"client_name":"$name","redirect_uris":["$redirect"]}""")) }
+
+    private suspend fun HttpClient.approve(client: String, email: String, password: String = TEST_PASSWORD, redirect: String = CALLBACK) = submitForm(
+        "/oauth/authorize",
+        parameters {
+            append("response_type", "code"); append("client_id", client); append("redirect_uri", redirect); append("state", "s&1")
+            append("code_challenge", challenge); append("code_challenge_method", "S256"); append("email", email); append("password", password)
+        },
+    )
+
+    private suspend fun HttpClient.token(vararg values: Pair<String, String>) =
+        submitForm("/oauth/token", parameters { values.forEach { (k, v) -> append(k, v) } })
+
+    private suspend fun HttpClient.redeem(client: String, code: String, verifier: String = VERIFIER) =
+        token("grant_type" to "authorization_code", "code" to code, "client_id" to client, "redirect_uri" to CALLBACK, "code_verifier" to verifier, "resource" to "http://localhost/mcp")
+
+    private suspend fun HttpClient.refresh(client: String, token: String) = token("grant_type" to "refresh_token", "refresh_token" to token, "client_id" to client)
+
+    private fun HttpResponse.code(): String = assertNotNull(Url(assertNotNull(headers[HttpHeaders.Location])).parameters["code"])
+
+    /** Verbindet einen Assistenten und gibt sein Access-Token zurück. */
+    private suspend fun HttpClient.connect(account: TokenResponse): String {
+        val id = registerClient().json().text("client_id")!!
+        return redeem(id, approve(id, account.user.email).code()).json().text("access_token")!!
+    }
+
+    private suspend fun HttpClient.mcp(token: String?, body: String, vararg headers: Pair<String, String>) = post("/mcp") {
+        token?.let { bearerAuth(it) }
+        headers.forEach { (k, v) -> header(k, v) }
+        setBody(raw(body))
+    }
+
+    private suspend fun HttpClient.tool(token: String, name: String, arguments: String): Pair<String, Boolean> {
+        val result = mcp(token, """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name","arguments":$arguments}}""", "MCP-Protocol-Version" to "2025-11-25")
+            .json().getValue("result").jsonObject
+        return result.getValue("content").jsonArray.single().jsonObject.text("text")!! to (result.text("isError") == "true")
+    }
+
+    private suspend fun HttpClient.openItems(account: TokenResponse) = sync(account, phone.export()).tables().rows("item").filter { it.text("deleted_at") == null }
+
+    @Test
+    fun `discovery leads from the first refusal to the login`() = withApp { client ->
+        val refused = client.mcp(null, "{}")
+        assertEquals(HttpStatusCode.Unauthorized, refused.status)
+        assertContains(refused.headers[HttpHeaders.WWWAuthenticate].orEmpty(), "resource_metadata=\"http://localhost/.well-known/oauth-protected-resource/mcp\"")
+        assertContains(client.mcp("falsch", "{}").headers[HttpHeaders.WWWAuthenticate].orEmpty(), "invalid_token")
+        val resource = client.get("/.well-known/oauth-protected-resource/mcp").json()
+        assertEquals("http://localhost/mcp", resource.text("resource"))
+        val server = client.get("/.well-known/oauth-authorization-server").json()
+        assertEquals("http://localhost", server.text("issuer"))
+        assertEquals("http://localhost/oauth/register", server.text("registration_endpoint"))
+    }
+
+    @Test
+    fun `connect, use, rotate and disconnect`() = withApp { client ->
+        val account = client.newAccount()
+        val id = client.registerClient(name = "Claude <b>").json().text("client_id")!!
+        val page = client.get("/oauth/authorize") {
+            parameter("response_type", "code"); parameter("client_id", id); parameter("redirect_uri", CALLBACK)
+            parameter("code_challenge", challenge); parameter("code_challenge_method", "S256"); parameter("state", "\"><script>")
+        }
+        assertEquals(HttpStatusCode.OK, page.status)
+        val html = page.bodyAsText()
+        assertContains(html, "Claude &lt;b&gt; mit Hamstern verbinden?")
+        assertFalse("<script" in html)
+        assertContains(page.headers["Content-Security-Policy"].orEmpty(), "frame-ancestors 'none'")
+
+        assertContains(client.approve(id, account.user.email, "falsch-falsch").bodyAsText(), "E-Mail oder Passwort falsch")
+        val approved = client.approve(id, account.user.email)
+        assertEquals(HttpStatusCode.Found, approved.status)
+        val target = Url(approved.headers[HttpHeaders.Location]!!)
+        assertEquals("claude.ai", target.host)
+        assertEquals("s&1", target.parameters["state"])
+        assertEquals("http://localhost", target.parameters["iss"])
+
+        assertEquals("invalid_grant", client.redeem(id, approved.code(), "x".repeat(50)).json().text("error"))
+        val first = client.redeem(id, approved.code()).json()
+        val access = first.text("access_token")!!
+        assertEquals(HttpStatusCode.OK, client.mcp(access, """{"jsonrpc":"2.0","id":1,"method":"ping"}""").status)
+        // Das Token eines Assistenten öffnet nicht die übrige API und umgekehrt.
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/me") { bearerAuth(access) }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.mcp(account.accessToken, "{}").status)
+
+        val second = client.refresh(id, first.text("refresh_token")!!).json()
+        assertNotNull(second.text("access_token"))
+        // Gleich noch einmal: verlorene Antwort. Eine Stunde später: gestohlenes Token, alles ist zu.
+        assertEquals(HttpStatusCode.OK, client.refresh(id, first.text("refresh_token")!!).status)
+        TestDatabase.db.sql { exec("UPDATE oauth_token SET replaced_at = replaced_at - interval '1 hour'") }
+        assertEquals("invalid_grant", client.refresh(id, first.text("refresh_token")!!).json().text("error"))
+        assertEquals("invalid_grant", client.refresh(id, second.text("refresh_token")!!).json().text("error"))
+        assertEquals(HttpStatusCode.Unauthorized, client.mcp(access, "{}").status)
+    }
+
+    @Test
+    fun `app lists assistants and disconnects them`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        suspend fun list() = client.get("/api/v1/assistants") { bearerAuth(account.accessToken) }.body<AssistantsResponse>()
+        assertEquals("http://localhost/mcp", list().url)
+        val assistant = list().assistants.single()
+        assertEquals("Claude", assistant.name)
+        val stranger = client.newAccount()
+        assertEquals(HttpStatusCode.NotFound, client.delete("/api/v1/assistants/${assistant.id}") { bearerAuth(stranger.accessToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/assistants/${assistant.id}") { bearerAuth(account.accessToken) }.status)
+        assertTrue(list().assistants.isEmpty())
+        assertEquals(HttpStatusCode.Unauthorized, client.mcp(token, "{}").status)
+    }
+
+    @Test
+    fun `a code works once and reuse closes the connection`() = withApp { client ->
+        val account = client.newAccount()
+        val id = client.registerClient().json().text("client_id")!!
+        val code = client.approve(id, account.user.email).code()
+        val token = client.redeem(id, code).json().text("access_token")!!
+        assertEquals("invalid_grant", client.redeem(id, code).json().text("error"))
+        assertEquals(HttpStatusCode.Unauthorized, client.mcp(token, "{}").status)
+    }
+
+    @Test
+    fun `only known assistants may be sent a code`() = withApp { client ->
+        for (good in listOf(
+            CALLBACK, "https://claude.com/api/mcp/auth_callback", "https://chatgpt.com/connector/oauth/abc_1", "https://chatgpt.com/connector_platform_oauth_redirect",
+            "https://oauth-redirect.googleusercontent.com/r/projekt", "http://localhost:3118/callback", "http://127.0.0.1/cb",
+        )) assertTrue(isAllowedRedirect(good), good)
+        for (bad in listOf(
+            "https://evil.example/api/mcp/auth_callback", "http://claude.ai/api/mcp/auth_callback", "https://claude.ai.evil.example/api/mcp/auth_callback",
+            "https://claude.ai@evil.example/api/mcp/auth_callback", "https://claude.ai/api/mcp/auth_callback/../../x", "https://claude.ai:444/api/mcp/auth_callback",
+            "https://claude.ai/anderswo", "https://localhost.evil.example/", "javascript:alert(1)", "https://chatgpt.com/connector/oauth/%2e%2e/x", "",
+        )) assertFalse(isAllowedRedirect(bad), bad)
+        assertEquals("invalid_redirect_uri", client.registerClient("https://evil.example/cb").json().text("error"))
+
+        val id = client.registerClient("http://localhost:3118/callback").json().text("client_id")!!
+        suspend fun authorize(redirect: String) = client.get("/oauth/authorize") {
+            parameter("response_type", "code"); parameter("client_id", id); parameter("redirect_uri", redirect); parameter("code_challenge", challenge); parameter("code_challenge_method", "S256")
+        }
+        assertContains(authorize("http://localhost:9999/callback").bodyAsText(), "Programm auf diesem Rechner")
+        val other = authorize(CALLBACK)
+        assertEquals(HttpStatusCode.BadRequest, other.status)
+        assertNull(other.headers[HttpHeaders.Location])
+        val noPkce = client.get("/oauth/authorize") { parameter("response_type", "code"); parameter("client_id", id); parameter("redirect_uri", "http://localhost:3118/callback") }
+        assertContains(noPkce.headers[HttpHeaders.Location].orEmpty(), "error=invalid_request")
+    }
+
+    @Test
+    fun `speaks the older protocol with a handshake`() = withApp { client ->
+        val token = client.connect(client.newAccount())
+        fun init(version: String) = """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"$version","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"""
+        assertEquals("2025-06-18", client.mcp(token, init("2025-06-18")).json().getValue("result").jsonObject.text("protocolVersion"))
+        assertEquals("2025-11-25", client.mcp(token, init("2024-01-01")).json().getValue("result").jsonObject.text("protocolVersion"))
+        assertEquals(HttpStatusCode.Accepted, client.mcp(token, """{"jsonrpc":"2.0","method":"notifications/initialized"}""").status)
+        val tools = client.mcp(token, """{"jsonrpc":"2.0","id":"a","method":"tools/list"}""", "MCP-Protocol-Version" to "2025-06-18").json()
+        assertEquals("a", tools.text("id"))
+        assertEquals(listOf("add_items", "show_lists", "remove_items"), tools.getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject.text("name") })
+        assertEquals(HttpStatusCode.MethodNotAllowed, client.get("/mcp").status)
+        assertEquals(HttpStatusCode.Forbidden, client.mcp(token, "{}", HttpHeaders.Origin to "https://evil.example").status)
+    }
+
+    @Test
+    fun `speaks the current protocol without a handshake`() = withApp { client ->
+        val token = client.connect(client.newAccount())
+        val meta = """"_meta":{"io.modelcontextprotocol/protocolVersion":"$MODERN","io.modelcontextprotocol/clientCapabilities":{}}"""
+        suspend fun ask(method: String, params: String = "", vararg headers: Pair<String, String>) =
+            client.mcp(token, """{"jsonrpc":"2.0","id":1,"method":"$method","params":{$params$meta}}""", "MCP-Protocol-Version" to MODERN, *headers)
+        fun code(answer: JsonObject) = answer.getValue("error").jsonObject.getValue("code").jsonPrimitive.int
+
+        val discover = ask("server/discover", "", "Mcp-Method" to "server/discover").json().getValue("result").jsonObject
+        assertEquals("complete", discover.text("resultType"))
+        assertEquals(MODERN, discover.getValue("supportedVersions").jsonArray.first().jsonPrimitive.content)
+
+        val wrong = ask("tools/list", "", "Mcp-Method" to "tools/call")
+        assertEquals(HttpStatusCode.BadRequest, wrong.status)
+        assertEquals(-32020, code(wrong.json()))
+        assertEquals(-32020, code(ask("tools/call", """"name":"show_lists",""", "Mcp-Method" to "tools/call", "Mcp-Name" to "add_items").json()))
+        assertEquals(HttpStatusCode.OK, ask("tools/call", """"name":"show_lists",""", "Mcp-Method" to "tools/call", "Mcp-Name" to "show_lists").status)
+        assertEquals(HttpStatusCode.NotFound, ask("ping", "", "Mcp-Method" to "ping").status)
+        val future = client.mcp(token, """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", "MCP-Protocol-Version" to "2099-01-01")
+        assertEquals(HttpStatusCode.BadRequest, future.status)
+        assertEquals(-32022, code(future.json()))
+    }
+
+    @Test
+    fun `dictated items reach the phone`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        val dictated = """{"items":[{"name":"Toast"},{"name":"Schnittlauch"},{"name":"Sahne"},{"name":"Salami"}]}"""
+        val (early, failed) = client.tool(token, "add_items", dictated)
+        assertTrue(failed)
+        assertContains(early, "noch keine Listen")
+
+        client.sync(account, phone.export()).tables()
+        val (text, error) = client.tool(token, "add_items", dictated)
+        assertFalse(error, text)
+        val items = client.openItems(account)
+        assertEquals(setOf("Toast", "Schnittlauch", "Sahne", "Salami"), items.map { it.text("name") }.toSet())
+        assertTrue(items.all { it.text("list_id") == phone.inbox && it.text("added_by") == phone.person })
+
+        // Wiederholt der Assistent sich, steht trotzdem nichts doppelt da.
+        client.tool(token, "add_items", dictated)
+        assertEquals(4, client.openItems(account).size)
+        assertContains(client.tool(token, "show_lists", "{}").first, "- Schnittlauch")
+
+        assertContains(client.tool(token, "remove_items", """{"names":["salami","Zimt"]}""").first, "„Zimt“ steht auf keiner Liste")
+        assertEquals(setOf("Toast", "Schnittlauch", "Sahne"), client.openItems(account).map { it.text("name") }.toSet())
+    }
+
+    @Test
+    fun `shops, amounts and unknown lists`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        client.sync(account, phone.export()).tables()
+
+        client.tool(token, "add_items", """{"items":[{"name":"h-milch","quantity":2,"unit":"Liter"}]}""")
+        val milk = client.openItems(account).single()
+        assertEquals("H-milch", milk.text("name"))
+        assertEquals("l", milk.text("unit"))
+        assertEquals(phone.dairy, milk.text("category_id"))
+        assertNull(milk.text("product_id"))
+
+        // Vom Topf zum Laden, dann zusätzlich zu einem zweiten Laden, der noch keine Liste hat.
+        client.tool(token, "add_items", """{"list":"rewe","items":[{"name":"H-Milch"}]}""")
+        assertEquals(phone.reweList, client.openItems(account).single().text("list_id"))
+        client.tool(token, "add_items", """{"list":"Lidl","items":[{"name":"H-Milch"}]}""")
+        val after = client.sync(account, phone.export()).tables()
+        assertEquals(1, after.rows("item").size)
+        assertEquals(setOf<String?>(phone.rewe, phone.lidl), after.rows("item_chain").map { it.text("chain_id") }.toSet())
+        assertEquals(1, after.rows("shopping_list").count { it.text("default_chain_id") == phone.lidl })
+
+        val (changed, _) = client.tool(token, "add_items", """{"items":[{"name":"H-Milch","quantity":3,"unit":"l"}]}""")
+        assertContains(changed, "jetzt mit 3 l")
+
+        // Die Party bleibt getrennt vom übrigen Einkauf.
+        client.tool(token, "add_items", """{"list":"Party","items":[{"name":"H-Milch"}]}""")
+        assertEquals(2, client.openItems(account).size)
+        assertContains(client.tool(token, "remove_items", """{"names":["H-Milch"]}""").first, "mehrmals")
+        client.tool(token, "remove_items", """{"names":["H-Milch"],"list":"Party"}""")
+        assertEquals(1, client.openItems(account).size)
+
+        assertContains(client.tool(token, "add_items", """{"list":"Aldi","items":[{"name":"Käse"}]}""").first, "„Aldi“ gibt es nicht")
+        assertTrue(client.openItems(account).any { it.text("name") == "Käse" && it.text("list_id") == phone.inbox })
+        assertTrue(client.tool(token, "add_items", """{"items":[{"name":"Eier","quantity":-1}]}""").second)
+        assertTrue(client.tool(token, "add_items", """{"items":[]}""").second)
+    }
+}

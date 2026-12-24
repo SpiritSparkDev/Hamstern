@@ -1,0 +1,61 @@
+# Hamstern auf dem eigenen Server.
+# Start:  cp .env.example .env  (Werte anpassen)  &&  docker compose up -d --build
+name: hamstern
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hamstern
+      POSTGRES_USER: hamstern
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD fehlt in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hamstern -d hamstern"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Kein Port nach außen: die Datenbank ist nur im internen Netz erreichbar.
+
+  server:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/hamstern
+      DATABASE_USER: hamstern
+      DATABASE_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET fehlt in .env}
+      PUBLIC_URL: https://${DOMAIN:?DOMAIN fehlt in .env}
+      REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      # Nur Caddy erreicht den Server, deshalb darf er dessen Angabe zur IP des Anrufers glauben.
+      BEHIND_PROXY: "true"
+    volumes:
+      - uploads:/data
+    # Kein Port nach außen: nur Caddy spricht mit dem Server.
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:

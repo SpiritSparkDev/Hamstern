@@ -1,0 +1,89 @@
+# Hamstern
+
+Geteilte Einkaufslisten für Android mit Ladenbezug: Artikel hängen an Ketten und Kategorien,
+der Einkaufsmodus zeigt nur, was man im aktuellen Laden kaufen kann, und die App lernt den
+Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Dienste.
+
+| Ordner | Inhalt |
+|---|---|
+| `server/` | Ktor-Server (Kotlin, JVM 21), PostgreSQL über Exposed + Flyway |
+| `deploy/` | Docker Compose mit PostgreSQL und Caddy (automatisches HTTPS), Backup-Skript |
+| `android/` | Android-App (Kotlin, Compose), läuft auch ganz ohne Server |
+| `docs/schema/` | Gemeinsames Datenbankschema von App und Server |
+
+## Was der Server kann
+
+- Konten: Registrieren, Anmelden, Abmelden, Profil (Name, Profilfoto), Passwort ändern, Konto löschen
+- Passwörter als Argon2id-Hash, Access-Token (JWT, 15 Min.) plus rotierendes Refresh-Token (60 Tage)
+  mit Erkennung gestohlener Tokens
+- Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
+- Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
+- Anbindung für KI-Assistenten: „Setz Toast und Sahne auf die Einkaufsliste“ (MCP mit OAuth 2.1)
+- Profilfotos werden neu kodiert (entfernt EXIF/GPS) und auf 512 px verkleinert
+- Rate-Limit auf Anmelde-Endpunkten, Health-Check unter `/health`
+
+API-Übersicht: [server/API.md](server/API.md)
+
+## Auf dem eigenen Server starten
+
+Voraussetzungen: Docker mit Compose-Plugin, Ports 80 und 443 frei, ein DNS-Eintrag (A/AAAA)
+deiner Domain bzw. Subdomain auf den Server.
+
+```bash
+git clone git@github.com:SpiritSparkDev/Hamstern.git /opt/hamstern
+cd /opt/hamstern/deploy
+cp .env.example .env
+# .env bearbeiten: DOMAIN, DB_PASSWORD und JWT_SECRET (je: openssl rand -base64 48), REGISTRATION_CODE
+docker compose up -d --build
+curl https://<deine-domain>/health    # {"status":"ok","database":"ok",...}
+```
+
+Caddy holt das Let's-Encrypt-Zertifikat beim ersten Aufruf selbst. Datenbank und Server sind von
+außen nicht erreichbar, nur Caddy auf 80/443.
+
+**Update:** `git pull && docker compose up -d --build` (Datenbank-Migrationen laufen beim Start automatisch).
+
+**Backup:** `deploy/backup.sh` sichert Datenbank und Uploads nach `deploy/backups/` und hält 14 Tage vor.
+Als täglicher Cronjob:
+
+```
+0 3 * * * cd /opt/hamstern/deploy && ./backup.sh >> backups/backup.log 2>&1
+```
+
+Wiederherstellen: `docker compose exec -T db pg_restore -U hamstern -d hamstern --clean < backups/db_<datum>.dump`
+
+> Läuft auf dem Server schon ein Reverse Proxy (nginx, Traefik …) auf 80/443, den `caddy`-Dienst
+> weglassen und den bestehenden Proxy auf den Container `server:8080` zeigen lassen.
+
+Zeigt ein eigener Proxy auf den Server, muss er auch `/mcp`, `/oauth/` und `/.well-known/` durchreichen und
+`X-Forwarded-For` setzen. Dann `BEHIND_PROXY=true` lassen; ist der Server direkt erreichbar, muss es `false` sein.
+
+## App und Assistenten verbinden
+
+1. In der App unter Einstellungen > Server und Assistenten die Domain eintragen und ein Konto anlegen. Weitere Handys
+   melden sich mit demselben Konto an.
+2. Die Adresse für Assistenten ist `https://<deine-domain>/mcp`. Sie steht auch in der App zum Kopieren.
+
+| Assistent | So geht es (Stand Dezember 2026) |
+|---|---|
+| Claude | Im Browser unter Connectors einen eigenen Connector („Add custom connector“) mit der Adresse anlegen. Geht in jedem Tarif, kostenlos mit einem Connector, und danach auch in der Handy-App. [Anleitung](https://support.claude.com/en/articles/11175166) |
+| ChatGPT | Eigene Verbindungen, die etwas eintragen dürfen, gibt es nur in Business, Enterprise und Edu und nur im Browser. [Anleitung](https://help.openai.com/en/articles/12584461) |
+| Gemini | Eigene Verbindungen gibt es bisher nur in den USA und auf Englisch. [Anleitung](https://support.google.com/gemini/answer/17209137) |
+
+Für ChatGPT und Gemini bleibt sonst der Weg über „Teilen“ in der App des Assistenten und dann Hamstern.
+
+Der Assistent öffnet eine Seite des eigenen Servers, auf der man mit E-Mail und Passwort zustimmt. Er sieht nur die
+gemeinsamen Listen. Trennen geht jederzeit in der App. Eine Firewall muss Aufrufe der Assistenten durchlassen, Claude
+kommt aus `160.79.104.0/21`.
+
+## Lokal entwickeln
+
+```bash
+cd server
+./gradlew test          # braucht Docker (Testcontainers) oder TEST_DATABASE_URL/_USER/_PASSWORD
+DATABASE_URL=jdbc:postgresql://localhost:5432/hamstern DATABASE_USER=... DATABASE_PASSWORD=... \
+JWT_SECRET=$(openssl rand -base64 48) ./gradlew run
+```
+
+Umgebungsvariablen des Servers: `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `JWT_SECRET` (≥ 32 Zeichen),
+`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `PORT`, `BEHIND_PROXY`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`.
