@@ -24,3 +24,15 @@ jobs:
         run: ./gradlew test
       - name: Docker-Image bauen
         run: docker build -t hamstern-server:ci .
+      - name: Einrichtung durchspielen
+        working-directory: deploy
+        run: |
+          DOMAIN=localhost ./setup.sh
+          curl --retry 10 --retry-delay 2 --retry-all-errors -fsSk https://localhost/health
+          ./backup.sh
+          docker compose down -v && rm .env
+          # Noch einmal mit belegtem Port 80, wie neben Plesk oder nginx.
+          docker run -d --name belegt -p 80:80 caddy:2-alpine
+          DOMAIN=localhost ./setup.sh
+          curl -fsS http://127.0.0.1:8090/health
+          docker compose down -v && docker rm -f belegt

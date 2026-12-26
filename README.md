@@ -30,11 +30,9 @@ Voraussetzungen: Docker mit Compose-Plugin, Ports 80 und 443 frei, ein DNS-Eintr
 deiner Domain bzw. Subdomain auf den Server.
 
 ```bash
-git clone git@github.com:SpiritSparkDev/Hamstern.git /opt/hamstern
+git clone https://github.com/SpiritSparkDev/Hamstern.git /opt/hamstern
 cd /opt/hamstern/deploy
-cp .env.example .env
-# .env bearbeiten: DOMAIN, DB_PASSWORD und JWT_SECRET (je: openssl rand -base64 48), REGISTRATION_CODE
-docker compose up -d --build
+sudo ./setup.sh                       # fragt nach der Domain, erzeugt die Passwörter und startet alles
 curl https://<deine-domain>/health    # {"status":"ok","database":"ok",...}
 ```
 
@@ -52,8 +50,14 @@ Als täglicher Cronjob:
 
 Wiederherstellen: `docker compose exec -T db pg_restore -U hamstern -d hamstern --clean < backups/db_<datum>.dump`
 
-> Läuft auf dem Server schon ein Reverse Proxy (nginx, Traefik …) auf 80/443, den `caddy`-Dienst
-> weglassen und den bestehenden Proxy auf den Container `server:8080` zeigen lassen.
+### Mit Plesk oder einem anderen Webserver
+
+Sind Port 80 und 443 schon vergeben, merkt `setup.sh` das und startet ohne Caddy (`docker-compose.proxy.yml`).
+Hamstern ist dann nur auf dem Server selbst unter `127.0.0.1:8090` erreichbar.
+
+- **Plesk:** Subdomain anlegen, Let's-Encrypt-Zertifikat ausstellen, dann unter „Docker-Proxy-Regeln“ eine Regel
+  hinzufügen: URL leer, Container `hamstern-server-1`, Port 8080 -> 8090.
+- **nginx:** Vorlage in `deploy/nginx-beispiel.conf`.
 
 Zeigt ein eigener Proxy auf den Server, muss er auch `/mcp`, `/oauth/` und `/.well-known/` durchreichen und
 `X-Forwarded-For` setzen. Dann `BEHIND_PROXY=true` lassen; ist der Server direkt erreichbar, muss es `false` sein.
