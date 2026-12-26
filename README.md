@@ -16,6 +16,7 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
 - Konten: Registrieren, Anmelden, Abmelden, Profil (Name, Profilfoto), Passwort ändern, Konto löschen
 - Passwörter als Argon2id-Hash, Access-Token (JWT, 15 Min.) plus rotierendes Refresh-Token (60 Tage)
   mit Erkennung gestohlener Tokens
+- App per QR-Code anmelden: Die Webseite zeigt ihn unter „App verbinden“, Adresse und Passwort muss man am Handy nicht eintippen
 - Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
 - Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
 - Webseite für den PC unter der eigenen Domain: eintragen, auf Läden und Listen verteilen, abhaken, mit demselben Konto wie die App
@@ -113,4 +114,4 @@ Mit diesem `WEB_DIR` gelten Änderungen an der Webseite direkt aus dem Quelltext
 Schnittstelle wie die App. Wer eine Regel ändert, ändert `web/js/logic.js` und `Repository.kt` in der App.
 
 Umgebungsvariablen des Servers: `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `JWT_SECRET` (≥ 32 Zeichen),
-`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `WEB_DIR` (Ordner der Webseite), `PORT`, `BEHIND_PROXY`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`.
+`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `WEB_DIR` (Ordner der Webseite), `PORT`, `BEHIND_PROXY`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`, `AUTH_ATTEMPTS_PER_MINUTE`.

@@ -11,6 +11,8 @@ data class AppConfig(
     val db: DbConfig,
     val jwt: JwtConfig,
     val refreshTokenTtl: Duration,
+    /** Anmeldeversuche pro Minute und IP. */
+    val authAttemptsPerMinute: Int = 10,
     /** Wenn gesetzt, braucht jede Registrierung diesen Code. */
     val registrationCode: String?,
     val dataDir: Path,
@@ -33,6 +35,7 @@ data class AppConfig(
             return AppConfig(
                 port = env["PORT"]?.toInt() ?: 8080,
                 publicUrl = publicUrl,
+                authAttemptsPerMinute = env["AUTH_ATTEMPTS_PER_MINUTE"]?.toInt() ?: 10,
                 db = DbConfig(
                     url = required("DATABASE_URL"),
                     user = required("DATABASE_USER"),

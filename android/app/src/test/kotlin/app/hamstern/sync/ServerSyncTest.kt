@@ -121,6 +121,14 @@ class ServerSyncTest {
         assertFalse(Feature.SERVER in mia.preferences.features.value)
     }
 
+    @Test fun `QR-Code von der Webseite`() {
+        assertEquals(LoginCode("https://hamstern.example.org", "abc-_1"), LoginCode.parse("hamstern:login:1:abc-_1:https://hamstern.example.org"))
+        assertEquals("http://localhost:8080", LoginCode.parse("hamstern:login:1:abc:http://localhost:8080")!!.url)
+        for (text in listOf("https://example.org", "hamstern:login:1:abc", "hamstern:login:1::https://example.org", "hamstern:login:1:abc:http://example.org", "hamstern:login:2:abc:https://example.org")) {
+            assertNull(text, LoginCode.parse(text))
+        }
+    }
+
     /** So legt die Webseite los (Book.prepare in logic.js): Haushalt und Topf ohne Person, denn die gibt es erst mit der App. */
     @Test fun `erst die Webseite, dann das Handy`() = runBlocking {
         assumeTrue(testServer != null)

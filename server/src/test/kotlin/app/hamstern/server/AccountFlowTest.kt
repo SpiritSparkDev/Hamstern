@@ -1,9 +1,12 @@
 package app.hamstern.server
 
 import app.hamstern.server.api.ChangePasswordRequest
+import app.hamstern.server.api.CodeLoginRequest
 import app.hamstern.server.api.DeleteAccountRequest
 import app.hamstern.server.api.ErrorResponse
 import app.hamstern.server.api.HealthResponse
+import app.hamstern.server.api.LoginCodeResponse
+import app.hamstern.server.api.LoginCodeStateResponse
 import app.hamstern.server.api.LoginRequest
 import app.hamstern.server.api.RefreshRequest
 import app.hamstern.server.api.RegisterRequest
@@ -131,6 +134,48 @@ class AccountFlowTest {
         val thief = refresh(first.refreshToken).body<TokenResponse>()
         assertEquals("refresh_token_reused", refresh(second.refreshToken).body<ErrorResponse>().error)
         assertEquals(HttpStatusCode.Unauthorized, refresh(thief.refreshToken).status)
+    }
+
+    @Test
+    fun `sign in with a QR code from the website`() = withApp { client ->
+        val web = client.register(uniqueEmail()).body<TokenResponse>()
+        suspend fun show(): String {
+            val shown = client.post("/api/v1/login-code") { bearerAuth(web.accessToken) }
+            assertEquals(HttpStatusCode.Created, shown.status)
+            val text = shown.body<LoginCodeResponse>().text
+            assertTrue(text.startsWith("hamstern:login:1:") && text.endsWith(":http://localhost"), text)
+            return text.removePrefix("hamstern:login:1:").substringBefore(":")
+        }
+        suspend fun state() = client.get("/api/v1/login-code") { bearerAuth(web.accessToken) }.body<LoginCodeStateResponse>().state
+        suspend fun redeem(code: String) = client.post("/api/v1/auth/code") {
+            contentType(ContentType.Application.Json)
+            setBody(CodeLoginRequest(code))
+        }
+
+        assertEquals(HttpStatusCode.Unauthorized, client.post("/api/v1/login-code").status)
+        assertEquals("none", state())
+        val replaced = show()
+        val code = show()
+        assertEquals("open", state())
+        assertEquals("invalid_login_code", redeem(replaced).body<ErrorResponse>().error)
+
+        val phone = redeem(code).body<TokenResponse>()
+        assertEquals(web.user.id, phone.user.id)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/me") { bearerAuth(phone.accessToken) }.status)
+        assertEquals("used", state())
+        assertEquals(HttpStatusCode.Unauthorized, redeem(code).status)
+
+        val closed = show()
+        client.delete("/api/v1/login-code") { bearerAuth(web.accessToken) }
+        assertEquals(HttpStatusCode.Unauthorized, redeem(closed).status)
+
+        val beforeChange = show()
+        client.post("/api/v1/me/password") {
+            bearerAuth(web.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(ChangePasswordRequest("geheim-genug-123", "noch-geheimer-456"))
+        }
+        assertEquals(HttpStatusCode.Unauthorized, redeem(beforeChange).status)
     }
 
     @Test

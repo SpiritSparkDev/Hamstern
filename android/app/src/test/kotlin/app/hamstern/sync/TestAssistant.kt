@@ -6,6 +6,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -13,6 +14,16 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** Ein Server aus diesem Repo, gegen den die App wirklich spricht. Ohne ihn werden diese Tests übersprungen. */
 val testServer: String? = System.getenv("HAMSTERN_TEST_SERVER")
+
+/** Legt ein Konto an und lässt sich einen QR-Code zeigen, wie auf der Webseite. */
+fun loginCode(server: String, email: String, password: String): LoginCode {
+    val token = runBlocking { ServerApi(server).register(RegisterBody("André", email, password, null)) }.accessToken
+    val answer = (URL("$server/api/v1/login-code").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        setRequestProperty("Authorization", "Bearer $token")
+    }.inputStream.reader().readText()
+    return LoginCode.parse(Json.parseToJsonElement(answer).jsonObject.getValue("text").jsonPrimitive.content)!!
+}
 
 /** Verbindet sich mit dem Server wie Claude: anmelden, Zustimmung holen, Werkzeug aufrufen. */
 class TestAssistant(private val server: String, email: String, password: String) {

@@ -49,6 +49,9 @@ wie im WLAN, private Listen bleiben auf dem Handy. Verbunden wird nur über HTTP
 HAMSTERN_TEST_SERVER=http://localhost:8080 ./gradlew testDebugUnitTest --tests '*Server*'
 ```
 
+Anmelden geht mit Adresse, E-Mail und Passwort oder mit dem QR-Code, den die Webseite unter „App verbinden“ zeigt.
+Er enthält die Adresse und einen Code, der fünf Minuten und nur einmal gilt, kein Passwort.
+
 ## Abgleich im WLAN
 
 Solange die App offen ist, melden sich gekoppelte Geräte per mDNS (`NsdManager`), tauschen den JSON-Export aus und führen

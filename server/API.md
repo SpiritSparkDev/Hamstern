@@ -9,6 +9,7 @@ Geschützte Endpunkte brauchen `Authorization: Bearer <accessToken>`.
 |---|---|---|---|
 | POST | `/auth/register` | `name`, `email`, `password` (≥ 10 Zeichen), `registrationCode`? | 201 `TokenResponse` |
 | POST | `/auth/login` | `email`, `password` | 200 `TokenResponse` |
+| POST | `/auth/code` | `code` aus dem QR-Code der Webseite | 200 `TokenResponse`, 401 `invalid_login_code` |
 | POST | `/auth/refresh` | `refreshToken` | 200 `TokenResponse` (neues Refresh-Token, altes wird ungültig) |
 | POST | `/auth/logout` | `refreshToken` | 204 |
 
@@ -19,7 +20,7 @@ ein neues Paar. Kam die Antwort nicht an, darf sie das alte Refresh-Token noch e
 solange das neue unbenutzt ist. Sonst (`refresh_token_reused`) gilt es als gestohlen: Alle Sitzungen des Kontos sind
 beendet und die App muss neu anmelden.
 
-Rate-Limit: 10 Anfragen pro Minute und IP auf register/login/refresh (429 `rate_limited`).
+Rate-Limit: 10 Anfragen pro Minute und IP auf register/login/code/refresh (429 `rate_limited`).
 
 ## Eigenes Konto (angemeldet)
 
@@ -34,6 +35,17 @@ Rate-Limit: 10 Anfragen pro Minute und IP auf register/login/refresh (429 `rate_
 | GET | `/users/{id}/avatar` | | JPEG |
 
 `User`: `id`, `name`, `email`, `hasAvatar`, `createdAt`.
+
+## App per QR-Code anmelden (angemeldet)
+
+| Methode | Pfad | Antwort |
+|---|---|---|
+| POST | `/login-code` | 201 `text` (Inhalt des QR-Codes), `qr` (fertig als SVG), `expiresIn` (Sekunden) |
+| GET | `/login-code` | `state`: `open`, `used` oder `none` |
+| DELETE | `/login-code` | 204, der Code gilt nicht mehr |
+
+`text` ist `hamstern:login:1:<code>:<PUBLIC_URL>`. Die App schickt `code` an `/auth/code` dieser Adresse. Pro Konto gilt
+nur der neueste Code, fünf Minuten lang und nur einmal. Ein neues Passwort macht ihn ungültig.
 
 ## Abgleich (angemeldet)
 
@@ -72,7 +84,7 @@ Access-Tokens gelten eine Stunde. Rate-Limit: 120 Anfragen pro Minute und IP, f�
 ## Fehlercodes
 
 `bad_request`, `invalid_name`, `invalid_email`, `weak_password`, `email_taken`,
-`invalid_registration_code`, `invalid_credentials`, `unauthorized`, `invalid_refresh_token`,
+`invalid_registration_code`, `invalid_credentials`, `invalid_login_code`, `unauthorized`, `invalid_refresh_token`,
 `refresh_token_expired`, `refresh_token_reused`, `invalid_image`, `image_too_large`,
 `invalid_export`, `unsupported_version`, `invalid_data`, `too_large`, `forbidden_origin`,
 `rate_limited`, `not_found`, `internal`.

@@ -191,6 +191,10 @@ dialog form { display: grid; gap: 16px; padding: 20px; }
 dialog header { display: flex; align-items: center; justify-content: space-between; }
 dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 dialog footer .main { margin-left: auto; min-width: 140px; }
+.connect { display: grid; gap: 14px; }
+.connect ol { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; }
+.qr { display: grid; place-items: center; gap: 12px; min-height: 280px; text-align: center; }
+.qr img { width: 280px; max-width: 100%; border-radius: 12px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .wide { grid-column: 1 / -1; }
 
@@ -215,4 +219,9 @@ dialog footer .main { margin-left: auto; min-width: 140px; }
   .lists { display: block; }
   .column:not(.current) { display: none; }
   .checkmark { width: 32px; height: 32px; }
+}
+
+/* Auf dem Handy selbst nützt der QR-Code nichts, die Kamera ist auf der anderen Seite. */
+@media (max-width: 480px) {
+  #connect { display: none; }
 }

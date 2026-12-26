@@ -1,4 +1,5 @@
 // Die Seite: zeigt den Bestand, nimmt Klicks und Eingaben an und gibt sie an logic.js weiter.
+import { connectDialog } from './connect.js';
 import { byId, h, icon, replaceContent, toast } from './dom.js';
 import { Book, isEmptyPlace, place } from './logic.js';
 import { badge, categoryTile, entryBox, itemDialog, nameDialog, paint, placePicker } from './parts.js';
@@ -62,6 +63,8 @@ loginForm.addEventListener('submit', async (event) => {
     button.disabled = false;
   }
 });
+
+byId('connect').addEventListener('click', () => connectDialog(session, () => toast('Dein Handy ist jetzt verbunden.')));
 
 byId('logout').addEventListener('click', () => {
   if (book.pending().size && !confirm('Eine Änderung ist noch nicht gespeichert und ginge verloren. Trotzdem abmelden?')) return;

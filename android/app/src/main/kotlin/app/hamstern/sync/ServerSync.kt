@@ -52,6 +52,9 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
     var problem: String? = null
         private set
 
+    /** Gerade gescannter QR-Code. Angemeldet wird erst, wenn man die Adresse bestätigt hat. */
+    val scanned = MutableStateFlow<LoginCode?>(null)
+
     fun start() {
         if (running?.isActive == true) return
         running = scope.launch {
@@ -135,6 +138,9 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
     @Throws(IOException::class, ServerException::class)
     suspend fun login(url: String, email: String, password: String) =
         connect(url, ServerApi(url).login(LoginBody(email.trim(), password)))
+
+    @Throws(IOException::class, ServerException::class)
+    suspend fun login(scanned: LoginCode) = connect(scanned.url, ServerApi(scanned.url).login(CodeBody(scanned.code)))
 
     @Throws(IOException::class, ServerException::class)
     suspend fun register(url: String, email: String, password: String, code: String) {

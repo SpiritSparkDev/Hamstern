@@ -8,16 +8,19 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.hamstern.HamsternApp
 import app.hamstern.MainActivity
 import app.hamstern.sync.TestAssistant
+import app.hamstern.sync.loginCode
 import app.hamstern.sync.testServer
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -71,6 +74,30 @@ class ServerFlowTest {
         type("Passwort", "geheim-genug-123")
         rule.onAllNodesWithText("Anmelden")[1].performScrollTo().performClick()
         waitFor("Das ist keine Adresse, die Hamstern verwenden kann")
+    }
+
+    /** Den Scan selbst gibt es nur auf einem echten Handy, hier kommt sein Ergebnis direkt vom Server. */
+    @Test fun `mit dem QR-Code von der Webseite anmelden`() {
+        assumeTrue(testServer != null)
+        val email = "qr-${UUID.randomUUID()}@example.org"
+        val code = loginCode(testServer!!, email, "geheim-genug-123")
+        openServer()
+        val server = ApplicationProvider.getApplicationContext<HamsternApp>().serverSync
+        server.scanned.value = code
+        waitFor("Mit diesem Server verbinden?")
+        shot("73-qr-verbinden")
+        rule.onAllNodesWithText("Verbinden").onFirst().performClick()
+        waitFor("Angemeldet als $email")
+        waitFor("Zuletzt abgeglichen")
+
+        // Derselbe Code gilt kein zweites Mal.
+        tap("Abmelden")
+        rule.onAllNodesWithText("Abmelden").onLast().performClick()
+        waitFor("Adresse des Servers")
+        server.scanned.value = code
+        waitFor("Mit diesem Server verbinden?")
+        rule.onAllNodesWithText("Verbinden").onFirst().performClick()
+        waitFor("abgelaufen oder schon benutzt")
     }
 
     @Test fun `diktierte Artikel stehen auf der Liste`() {
