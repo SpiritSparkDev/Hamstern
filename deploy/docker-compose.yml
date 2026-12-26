@@ -34,8 +34,11 @@ services:
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
       # Nur Caddy erreicht den Server, deshalb darf er dessen Angabe zur IP des Anrufers glauben.
       BEHIND_PROXY: "true"
+      WEB_DIR: /web
     volumes:
       - uploads:/data
+      # Dateien der Webseite. Änderungen dort gelten sofort, siehe web/LIESMICH.md.
+      - ./web:/web
     # Kein Port nach außen: nur Caddy spricht mit dem Server.
 
   caddy:

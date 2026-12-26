@@ -16,6 +16,11 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.client.statement.bodyAsText
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
@@ -132,5 +137,15 @@ class SyncTest {
         }
         assertEquals(HttpStatusCode.NoContent, deleted.status)
         assertEquals(0, left())
+    }
+
+    @Test
+    fun `a device without its own person learns who it is`() = withApp { client ->
+        val account = client.newAccount()
+        suspend fun me(export: String) = Json.parseToJsonElement(client.sync(account, export).bodyAsText()).jsonObject["me_id"]?.jsonPrimitive?.contentOrNull
+        val website = """{"format":"hamstern-export","version":1,"tables":{}}"""
+        assertNull(me(website))
+        assertEquals(phone.person, me(phone.export()))
+        assertEquals(phone.person, me(website))
     }
 }

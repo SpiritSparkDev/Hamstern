@@ -1,0 +1,21 @@
+# Die Webseite von Hamstern
+
+Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neubau und kein Neustart nötig.
+
+| Datei | Inhalt |
+|---|---|
+| `index.html` | Gerüst der Seite |
+| `css/hamstern.css` | Aussehen, Farben stehen ganz oben |
+| `js/logic.js` | Regeln: eintragen, verteilen, abhaken, ändern |
+| `js/text.js` | Versteht Eingaben wie „2 l Milch“, sucht Produkte |
+| `js/app.js`, `js/parts.js`, `js/dom.js` | Oberfläche |
+| `js/sync.js` | Anmeldung und Abgleich mit dem Server |
+| `catalog.json` | Startkatalog für neue Konten |
+| `img/` | Hamster und Symbole |
+
+- **Zurück zum Original:** Datei löschen und Hamstern neu starten. Bis dahin gilt die mitgelieferte Fassung.
+- **Nach einem Update** werden nur Dateien erneuert, die du nicht geändert hast. Neben deinen eigenen liegt die neue
+  Fassung als `….neu`. Bring beide zusammen, denn die Dateien greifen ineinander. Danach kannst du sie löschen.
+- **Nichts Fremdes:** Der Browser lädt aus Sicherheitsgründen nur Dateien aus diesem Ordner, also keine Skripte oder
+  Schriften von anderswo und kein `style="…"` im HTML.
+- Die App hat ihre eigene Fassung der Regeln. Eine Änderung hier ändert die App nicht.

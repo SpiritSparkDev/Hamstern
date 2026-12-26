@@ -87,6 +87,7 @@ if [ -n "$(value COMPOSE_FILE)" ]; then
     echo "  Hier auf dem Server prüfen:  curl http://127.0.0.1:$port/health"
 fi
 echo "  Prüfen:              https://$domain/health"
+echo "  Webseite:            https://$domain  (Dateien zum Ändern: deploy/web)"
 echo "  Adresse in der App:  $domain"
 echo "  Registrierungscode:  $(value REGISTRATION_CODE)"
 echo "  Adresse für Claude:  https://$domain/mcp"

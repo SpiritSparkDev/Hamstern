@@ -22,6 +22,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Tests (PostgreSQL via Testcontainers)
         run: ./gradlew test
+      - name: Regeln der Webseite
+        run: node --test src/test/js/logic.test.mjs
       - name: Docker-Image bauen
         run: docker build -t hamstern-server:ci .
       - name: Einrichtung durchspielen
@@ -30,6 +32,10 @@ jobs:
           DOMAIN=localhost ./setup.sh
           curl --retry 10 --retry-delay 2 --retry-all-errors -fsSk https://localhost/health
           ./backup.sh
+          # Die Webseite kommt aus dem offenen Ordner, und der Server läuft nicht als root.
+          echo "/* selbst geändert */" | sudo tee -a web/css/hamstern.css
+          curl -fsSk https://localhost/css/hamstern.css | grep "selbst geändert"
+          docker compose exec -T server sh -c 'grep "^Uid:.*10001" /proc/1/status'
           docker compose down -v && rm .env
           # Noch einmal mit belegtem Port 80, wie neben Plesk oder nginx.
           docker run -d --name belegt -p 80:80 caddy:2-alpine

@@ -18,6 +18,7 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
   mit Erkennung gestohlener Tokens
 - Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
 - Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
+- Webseite für den PC unter der eigenen Domain: eintragen, auf Läden und Listen verteilen, abhaken, mit demselben Konto wie die App
 - Anbindung für KI-Assistenten: „Setz Toast und Sahne auf die Einkaufsliste“ (MCP mit OAuth 2.1)
 - Profilfotos werden neu kodiert (entfernt EXIF/GPS) und auf 512 px verkleinert
 - Rate-Limit auf Anmelde-Endpunkten, Health-Check unter `/health`
@@ -49,6 +50,20 @@ Als täglicher Cronjob:
 ```
 
 Wiederherstellen: `docker compose exec -T db pg_restore -U hamstern -d hamstern --clean < backups/db_<datum>.dump`
+
+### Mit Portainer
+
+[`deploy/docker-compose.portainer.yml`](deploy/docker-compose.portainer.yml) ist ein eigener Stack für Portainer, hinter Plesk oder
+einem anderen Webserver, mit täglicher Sicherung. In Portainer: Stacks > Add stack, Name `hamstern`, „Git repository“, Compose path
+`deploy/docker-compose.portainer.yml`, dazu die Umgebungsvariablen `DOMAIN`, `DB_PASSWORD`, `JWT_SECRET` (≥ 32 Zeichen) und
+`REGISTRATION_CODE`. Hamstern läuft danach unter `127.0.0.1:8090`. Update: im Stack auf „Pull and redeploy“.
+
+### Die Webseite anpassen
+
+HTML, CSS und die Regeln (`js/logic.js`) liegen offen auf dem Server: bei Portainer unter `/opt/hamstern/web`, sonst in
+`deploy/web`. Änderungen gelten nach dem Neuladen im Browser, ohne neues Image und ohne Neustart. Ein Update überschreibt nichts
+Geändertes, sondern legt die neue Fassung als `….neu` daneben. Mehr dazu in der `LIESMICH.md` im selben Ordner. Datenbank,
+Anmeldung, Abgleich und die Schnittstelle für Assistenten stecken im Server und brauchen einen Neubau.
 
 ### Mit Plesk oder einem anderen Webserver
 
@@ -86,8 +101,12 @@ kommt aus `160.79.104.0/21`.
 cd server
 ./gradlew test          # braucht Docker (Testcontainers) oder TEST_DATABASE_URL/_USER/_PASSWORD
 DATABASE_URL=jdbc:postgresql://localhost:5432/hamstern DATABASE_USER=... DATABASE_PASSWORD=... \
-JWT_SECRET=$(openssl rand -base64 48) ./gradlew run
+JWT_SECRET=$(openssl rand -base64 48) WEB_DIR=src/main/resources/web ./gradlew run
+node --test src/test/js/logic.test.mjs     # Regeln der Webseite
 ```
 
+Mit diesem `WEB_DIR` gelten Änderungen an der Webseite direkt aus dem Quelltext. Sie rechnet im Browser und spricht dieselbe
+Schnittstelle wie die App. Wer eine Regel ändert, ändert `web/js/logic.js` und `Repository.kt` in der App.
+
 Umgebungsvariablen des Servers: `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `JWT_SECRET` (≥ 32 Zeichen),
-`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `PORT`, `BEHIND_PROXY`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`.
+`PUBLIC_URL`, `REGISTRATION_CODE`, `DATA_DIR` (Uploads), `WEB_DIR` (Ordner der Webseite), `PORT`, `BEHIND_PROXY`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`.

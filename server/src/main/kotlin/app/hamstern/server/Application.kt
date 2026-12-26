@@ -20,6 +20,8 @@ import app.hamstern.server.sync.syncRoutes
 import app.hamstern.server.users.AvatarStorage
 import app.hamstern.server.users.UserRepository
 import app.hamstern.server.users.userRoutes
+import app.hamstern.server.web.WebFolder
+import app.hamstern.server.web.webRoutes
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -45,9 +47,11 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
-const val API_VERSION = "0.2.0"
+const val API_VERSION = "0.3.0"
 
-fun main() {
+/** Mit "webseite" als Argument legt das Programm nur die Dateien der Webseite in den Ordner WEB_DIR, siehe start.sh. */
+fun main(args: Array<String>) {
+    if (args.singleOrNull() == "webseite") return WebFolder(AppConfig.webDir()).unpack()
     val config = AppConfig.fromEnv()
     embeddedServer(Netty, port = config.port, host = "0.0.0.0") {
         module(config)
@@ -118,5 +122,6 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
                 assistantRoutes(config.publicUrl, users, grants)
             }
         }
+        webRoutes(WebFolder(config.webDir))
     }
 }

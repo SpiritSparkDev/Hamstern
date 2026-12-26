@@ -39,7 +39,7 @@ Rate-Limit: 10 Anfragen pro Minute und IP auf register/login/refresh (429 `rate_
 
 | Methode | Pfad | Body | Antwort |
 |---|---|---|---|
-| POST | `/sync` | JSON-Export der App (≤ 10 MB) | gemeinsamer Stand im selben Format, dazu `revision` |
+| POST | `/sync` | JSON-Export der App (≤ 10 MB) | gemeinsamer Stand im selben Format, dazu `revision` und `me_id` (Person zu diesem Konto, fehlt vor dem ersten Abgleich mit einer App) |
 | GET | `/sync/revision` | | `{"revision": 42}`, 0 vor dem ersten Abgleich |
 
 Format und Regeln stehen in [docs/schema](../docs/schema/README.md). Ein Aufruf reicht: Der Server führt die Daten

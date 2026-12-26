@@ -120,4 +120,31 @@ class ServerSyncTest {
         mia.preferences.setFeatures(listOf(Feature.SERVER), false)
         assertFalse(Feature.SERVER in mia.preferences.features.value)
     }
+
+    /** So legt die Webseite los (Book.prepare in logic.js): Haushalt und Topf ohne Person, denn die gibt es erst mit der App. */
+    @Test fun `erst die Webseite, dann das Handy`() = runBlocking {
+        assumeTrue(testServer != null)
+        val url = testServer!!
+        val (household, inbox, item) = List(3) { UUID.randomUUID().toString() }
+        val at = "2026-12-20T10:00:00.000Z"
+        val api = ServerApi(url)
+        val token = api.register(RegisterBody("André", email, PASSWORD, null)).accessToken
+        api.sync(
+            token,
+            """{"format":"hamstern-export","version":1,"exported_at":"$at","me_id":null,"tables":{
+                "household":[{"id":"$household","name":"Mein Haushalt","created_by":null,"updated_at":"$at","deleted_at":null}],
+                "shopping_list":[{"id":"$inbox","name":"Noch zu verteilen","owner_id":null,"visibility":"household","is_inbox":true,"household_id":"$household","default_chain_id":null,"created_at":"$at","updated_at":"$at","deleted_at":null}],
+                "item":[{"id":"$item","list_id":"$inbox","name":"Vom PC","quantity":null,"unit":null,"only_at_chain":false,"checked":false,"created_at":"$at","updated_at":"$at","deleted_at":null}]}}""",
+        )
+
+        val phone = device("André")
+        phone.quickAdd(phone.await { true }.inbox!!.id, "Vom Handy")
+        val sync = ServerSync(phone, scope)
+        sync.login(url, email, PASSWORD)
+        assertTrue(sync.problem, sync.syncNow())
+        val data = phone.await { it.has("Vom PC") && it.has("Vom Handy") }
+        assertEquals(inbox, data.inbox!!.id)
+        assertEquals(2, data.undistributed.size)
+        assertEquals(listOf("André"), data.persons.map { it.name })
+    }
 }

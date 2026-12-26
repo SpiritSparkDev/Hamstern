@@ -14,10 +14,14 @@ data class AppConfig(
     /** Wenn gesetzt, braucht jede Registrierung diesen Code. */
     val registrationCode: String?,
     val dataDir: Path,
+    /** Offener Ordner mit den Dateien der Webseite. Leer = nur die mitgelieferten. */
+    val webDir: Path? = null,
     /** Der Server ist nur über einen eigenen Reverse Proxy erreichbar. Dann gilt dessen Angabe zur IP des Anrufers. */
     val behindProxy: Boolean = false,
 ) {
     companion object {
+        fun webDir(env: Map<String, String> = System.getenv()): Path? = env["WEB_DIR"]?.takeIf { it.isNotBlank() }?.let(Path::of)
+
         fun fromEnv(env: Map<String, String> = System.getenv()): AppConfig {
             fun required(key: String) = env[key]?.takeIf { it.isNotBlank() }
                 ?: error("Umgebungsvariable $key fehlt")
@@ -42,6 +46,7 @@ data class AppConfig(
                 refreshTokenTtl = (env["REFRESH_TOKEN_DAYS"]?.toLong() ?: 60).days,
                 registrationCode = env["REGISTRATION_CODE"]?.takeIf { it.isNotBlank() },
                 dataDir = Path.of(env["DATA_DIR"] ?: "./data"),
+                webDir = webDir(env),
                 behindProxy = env["BEHIND_PROXY"].toBoolean(),
             )
         }

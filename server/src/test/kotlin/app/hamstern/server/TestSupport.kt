@@ -31,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.days
@@ -62,7 +63,7 @@ object TestDatabase {
     }
 }
 
-fun testConfig(registrationCode: String? = null) = AppConfig(
+fun testConfig(registrationCode: String? = null, webDir: Path? = null) = AppConfig(
     port = 0,
     publicUrl = "http://localhost",
     db = TestDatabase.dbConfig,
@@ -70,11 +71,12 @@ fun testConfig(registrationCode: String? = null) = AppConfig(
     refreshTokenTtl = 60.days,
     registrationCode = registrationCode,
     dataDir = Files.createTempDirectory("hamstern-test"),
+    webDir = webDir,
 )
 
-fun withApp(registrationCode: String? = null, block: suspend ApplicationTestBuilder.(HttpClient) -> Unit) =
+fun withApp(registrationCode: String? = null, webDir: Path? = null, block: suspend ApplicationTestBuilder.(HttpClient) -> Unit) =
     testApplication {
-        application { module(testConfig(registrationCode), TestDatabase.db) }
+        application { module(testConfig(registrationCode, webDir), TestDatabase.db) }
         val client = createClient {
             followRedirects = false
             install(ContentNegotiation) { json() }

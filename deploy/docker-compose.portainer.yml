@@ -1,0 +1,86 @@
+# Hamstern als Stack in Portainer, hinter Plesk oder einem anderen vorhandenen Webserver.
+#
+# In Portainer: Stacks > Add stack > Git repository, Compose path: deploy/docker-compose.portainer.yml
+# Umgebungsvariablen: DOMAIN, DB_PASSWORD, JWT_SECRET (mindestens 32 Zeichen), REGISTRATION_CODE
+# Der vorhandene Webserver leitet https://DOMAIN weiter an http://127.0.0.1:8090.
+#
+# Auf dem Server liegen danach offen (anderer Ort: Umgebungsvariable HAMSTERN_DIR):
+#   /opt/hamstern/web      Dateien der Webseite, Änderungen gelten sofort (siehe LIESMICH.md dort)
+#   /opt/hamstern/backups  tägliche Sicherungen
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hamstern
+      POSTGRES_USER: hamstern
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD fehlt}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hamstern -d hamstern"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/hamstern
+      DATABASE_USER: hamstern
+      DATABASE_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET fehlt}
+      PUBLIC_URL: https://${DOMAIN:?DOMAIN fehlt}
+      REGISTRATION_CODE: ${REGISTRATION_CODE:?REGISTRATION_CODE fehlt}
+      BEHIND_PROXY: "true"
+      WEB_DIR: /web
+    volumes:
+      - uploads:/data
+      - ${HAMSTERN_DIR:-/opt/hamstern}/web:/web
+    ports:
+      # Nur vom Server selbst erreichbar, nie direkt aus dem Internet.
+      - "127.0.0.1:${LOCAL_PORT:-8090}:8080"
+
+  # Sichert beim Start und danach täglich, hält 14 Tage vor.
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: hamstern
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - uploads:/uploads:ro
+      - ${HAMSTERN_DIR:-/opt/hamstern}/backups:/backups
+    init: true
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        while true; do
+          stamp=$$(date +%Y-%m-%d_%H%M)
+          # Erst unter anderem Namen: Eine abgebrochene Sicherung soll nicht wie eine fertige aussehen.
+          if pg_dump -Fc hamstern > /backups/neu.dump && tar -cz -C /uploads . > /backups/neu.tar.gz; then
+            mv /backups/neu.dump /backups/db_$$stamp.dump
+            mv /backups/neu.tar.gz /backups/uploads_$$stamp.tar.gz
+            find /backups -name 'db_*.dump' -mtime +14 -delete
+            find /backups -name 'uploads_*.tar.gz' -mtime +14 -delete
+            echo "Sicherung ok: $$stamp"
+            sleep 86400
+          else
+            echo "Sicherung fehlgeschlagen, neuer Versuch in 10 Minuten"
+            sleep 600
+          fi
+        done
+
+volumes:
+  pgdata:
+  uploads:

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "app.hamstern"
-version = "0.2.0"
+version = "0.3.0"
 
 val ktorVersion = "3.6.3"
 val exposedVersion = "1.6.2"

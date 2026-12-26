@@ -53,10 +53,11 @@ class SyncService(private val db: Db) {
                 val space = lockSpace(userId)
                 val changed = merge(space.id, incoming)
                 // Merkt sich, wer das ist, damit Einträge von Assistenten den richtigen Namen tragen.
-                uuidOrNull(document.text("me_id"))?.takeIf { it != space.personId }?.let { me ->
+                val me = uuidOrNull(document.text("me_id"))
+                if (me != null && me != space.personId) {
                     exec("UPDATE space_member SET person_id = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM person WHERE space_id = ? AND id = ?)", me, userId, space.id, me)
                 }
-                export(space.id, if (changed) bumpRevision(space.id) else space.revision)
+                export(space.id, if (changed) bumpRevision(space.id) else space.revision, me ?: space.personId)
             }
         } catch (e: SQLException) {
             // Klasse 22 und 23: Werte, die nicht in die Spalten passen oder eine Regel verletzen.
@@ -135,11 +136,12 @@ class SyncService(private val db: Db) {
     /** Private Listen und Vorlagen schickt die App nicht mit. Käme doch eine, bleibt sie draußen, und mit ihr ihre Artikel. */
     private fun isShared(table: SyncTable, row: JsonObject) = (table.name != "shopping_list" && table.name != "template") || row.text("visibility") == "household"
 
-    private fun Connection.export(space: UUID, revision: Long): JsonObject = buildJsonObject {
+    private fun Connection.export(space: UUID, revision: Long, me: UUID?): JsonObject = buildJsonObject {
         put("format", EXPORT_FORMAT)
         put("version", EXPORT_VERSION)
         put("exported_at", Instant.now().toString())
-        put("me_id", JsonNull)
+        // Die Webseite weiß nur von hier, wer sie benutzt.
+        put("me_id", me?.toString())
         put("revision", revision)
         exec("SET LOCAL TIME ZONE 'UTC'")
         putJsonObject("tables") {
