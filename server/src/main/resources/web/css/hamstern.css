@@ -200,12 +200,14 @@ dialog footer .main { margin-left: auto; min-width: 140px; }
 /* --- Handy: eine Liste auf einmal, oben umschalten --- */
 
 @media (max-width: 860px) {
-  .top { padding: 8px 12px; gap: 4px; }
+  .top { padding: 8px 12px; gap: 4px; flex-wrap: wrap; }
   .top img { width: 32px; height: 32px; }
   .top h1 { font-size: 1.2rem; }
   .top .plain { padding: 8px; white-space: nowrap; }
-  .status[data-status=saved] { visibility: hidden; }
-  .status { overflow: hidden; flex: 1 1 60px; min-width: 0; padding: 0 4px; font-size: 0.8rem; }
+  #new-list { margin-left: auto; }
+  /* Nur wenn etwas nicht stimmt, dann in einer eigenen Zeile. */
+  .status:not([data-status=offline]) { display: none; }
+  .status { order: 1; flex-basis: 100%; }
   .tabs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 12px 12px; }
   .tabs button { flex: none; background: var(--surface); }
   .tabs button[aria-pressed=true] { background: var(--corn); color: var(--ink); }
