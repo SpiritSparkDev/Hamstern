@@ -58,6 +58,10 @@ einem anderen Webserver, mit täglicher Sicherung. In Portainer: Stacks > Add st
 `deploy/docker-compose.portainer.yml`, dazu die Umgebungsvariablen `DOMAIN`, `DB_PASSWORD`, `JWT_SECRET` (≥ 32 Zeichen) und
 `REGISTRATION_CODE`. Hamstern läuft danach unter `127.0.0.1:8090`. Update: im Stack auf „Pull and redeploy“.
 
+**Automatisch per Git-Push:** Im Stack „GitOps updates“ mit „Webhook“ einschalten und die Adresse auf GitHub unter Settings > Webhooks
+als „Payload URL“ eintragen (nur das Ereignis „push“). Portainer baut neu, sobald sich der Zweig aus „Repository reference“ ändert.
+Die Adresse ist geheim und gehört nicht ins Repository.
+
 ### Die Webseite anpassen
 
 HTML, CSS und die Regeln (`js/logic.js`) liegen offen auf dem Server: bei Portainer unter `/opt/hamstern/web`, sonst in
