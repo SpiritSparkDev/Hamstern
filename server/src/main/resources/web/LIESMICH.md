@@ -13,7 +13,7 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `catalog.json` | Startkatalog für neue Konten |
 | `img/` | Hamster und Symbole |
 
-- **Zurück zum Original:** Datei löschen und Hamstern neu starten. Bis dahin gilt die mitgelieferte Fassung.
+- **Zurück zum Original:** Datei löschen. Es gilt sofort die mitgelieferte Fassung, nach einem Neustart liegt sie wieder hier.
 - **Nach einem Update** werden nur Dateien erneuert, die du nicht geändert hast. Neben deinen eigenen liegt die neue
   Fassung als `….neu`. Bring beide zusammen, denn die Dateien greifen ineinander. Danach kannst du sie löschen.
 - **Nichts Fremdes:** Der Browser lädt aus Sicherheitsgründen nur Dateien aus diesem Ordner, also keine Skripte oder
