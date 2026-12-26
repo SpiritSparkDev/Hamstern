@@ -1,0 +1,401 @@
+// Die Regeln von Hamstern: eintragen, verteilen, abhaken, ändern. Kennt weder die Oberfläche noch das Netz.
+// Entspricht data/Repository.kt in der App. Wer hier etwas ändert, sollte prüfen, ob die App dasselbe tut.
+import { ProductIndex, capitalize, joinNames, normalize, parseEntry } from './text.js';
+
+const SHOP_COLORS = ['#7A4FBF', '#D9622B', '#1F8A8A', '#B83280', '#5B6B2F', '#3D5A80'];
+const HALF_DAY = 12 * 60 * 60 * 1000;
+
+/** Tabellen, die die Webseite braucht. Alles andere (Kassenzettel, Laufwege, Vorlagen …) lässt sie in Ruhe. */
+const TABLES = ['person', 'household', 'category', 'chain', 'product', 'shopping_list', 'item'];
+
+/** Untertabellen hängen als Feld an ihrer Zeile und werden mit ihr zusammen übertragen. */
+const CHILDREN = {
+  item: {
+    chain_ids: { table: 'item_chain', pack: (id, chain) => ({ item_id: id, chain_id: chain }), key: 'item_id', unpack: (row) => row.chain_id },
+    requesters: {
+      table: 'item_requester', key: 'item_id', unpack: (row) => ({ person_id: row.person_id, share: Number(row.share) }),
+      pack: (id, who) => ({ item_id: id, person_id: who.person_id, share: who.share }),
+    },
+  },
+  chain: {
+    category_ids: { table: 'chain_category', pack: (id, category) => ({ chain_id: id, category_id: category }), key: 'chain_id', unpack: (row) => row.category_id },
+  },
+};
+
+const time = (text) => (text ? Date.parse(text) : 0);
+const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+const byAge = (a, b) => time(a.created_at) - time(b.created_at) || (a.id < b.id ? -1 : 1);
+
+/** Wohin ein Artikel gehört: höchstens ein Anlass, beliebig viele Läden. Beides leer = noch nicht verteilt. */
+export const place = (occasionId = null, chainIds = []) => ({ occasionId, chainIds: [...chainIds] });
+export const isEmptyPlace = (p) => !p.occasionId && p.chainIds.length === 0;
+
+/** Der ganze Bestand. Zeilen werden nie verändert, sondern ersetzt; alles Geänderte wartet in `dirty` auf den Server. */
+export class Book {
+  constructor(now = () => Date.now()) {
+    this.now = now;
+    this.rows = Object.fromEntries(TABLES.map((table) => [table, new Map()]));
+    this.dirty = new Map();
+    this.meId = null;
+    this.touched = null;
+    this.version = 0;
+  }
+
+  // --- Laden und Übertragen ---------------------------------------------------------------------
+
+  /** Übernimmt den Stand des Servers. Was noch nicht übertragen ist, bleibt obenauf. */
+  load(document) {
+    const tables = document.tables;
+    this.meId = document.me_id ?? null;
+    for (const table of TABLES) {
+      const fields = Object.entries(CHILDREN[table] ?? {});
+      const rows = new Map((tables[table] ?? []).map((row) => [row.id, { ...row, ...Object.fromEntries(fields.map(([field]) => [field, []])) }]));
+      for (const [field, child] of fields) {
+        for (const row of tables[child.table] ?? []) rows.get(row[child.key])?.[field].push(child.unpack(row));
+      }
+      this.rows[table] = rows;
+    }
+    for (const { table, row } of this.dirty.values()) {
+      const known = this.rows[table].get(row.id);
+      if (!known || time(known.updated_at) <= time(row.updated_at)) this.rows[table].set(row.id, row);
+    }
+    this.version++;
+  }
+
+  /** Alles Geänderte in dem Format, in dem auch die App ihre Daten schickt. */
+  export(changes = this.dirty) {
+    const tables = {};
+    const push = (table, row) => (tables[table] ??= []).push(row);
+    for (const { table, row } of changes.values()) {
+      const plain = { ...row };
+      for (const [field, child] of Object.entries(CHILDREN[table] ?? {})) {
+        delete plain[field];
+        for (const value of row[field]) push(child.table, child.pack(row.id, value));
+      }
+      push(table, plain);
+    }
+    return { format: 'hamstern-export', version: 1, exported_at: this.stamp(), me_id: this.meId, tables };
+  }
+
+  pending() {
+    return new Map(this.dirty);
+  }
+
+  /** Vergisst, was übertragen ist. Inzwischen erneut Geändertes bleibt. */
+  confirm(sent) {
+    for (const [key, change] of sent) if (this.dirty.get(key) === change) this.dirty.delete(key);
+  }
+
+  stamp(after) {
+    // Immer jünger als die bekannte Fassung, auch wenn die Uhr dieses Rechners nachgeht.
+    return new Date(Math.max(this.now(), after ? time(after) + 1 : 0)).toISOString();
+  }
+
+  put(table, row) {
+    const old = this.rows[table].get(row.id);
+    if (this.touched && !this.touched.has(row.id)) this.touched.set(row.id, { table, old, row });
+    this.putRaw(table, { ...row, updated_at: this.stamp(old?.updated_at) });
+    return this.rows[table].get(row.id);
+  }
+
+  putRaw(table, row) {
+    this.rows[table].set(row.id, row);
+    this.dirty.set(`${table} ${row.id}`, { table, row });
+    this.version++;
+  }
+
+  /** Führt eine Änderung aus und gibt sie so zurück, dass sie sich rückgängig machen lässt. */
+  change(action) {
+    this.touched = new Map();
+    try {
+      const result = action();
+      const touched = [...this.touched.values()];
+      const undo = () => touched.forEach(({ table, old, row }) => this.put(table, old ?? { ...this.rows[table].get(row.id), deleted_at: this.stamp() }));
+      return { result, undo };
+    } finally {
+      this.touched = null;
+    }
+  }
+
+  // --- Nachsehen --------------------------------------------------------------------------------
+
+  /** Rechnet etwas nur neu aus, wenn sich seitdem etwas geändert hat. */
+  cached(name, compute) {
+    this.cache ??= new Map();
+    const hit = this.cache.get(name);
+    if (hit?.version === this.version) return hit.value;
+    const value = compute();
+    this.cache.set(name, { version: this.version, value });
+    return value;
+  }
+
+  live(table) {
+    return this.cached(table, () => [...this.rows[table].values()].filter((row) => !row.deleted_at));
+  }
+
+  get persons() { return this.live('person').toSorted(byName); }
+  get chains() { return this.live('chain').toSorted(byName); }
+  get categories() { return this.live('category').toSorted((a, b) => a.position - b.position); }
+  get allLists() { return this.live('shopping_list').toSorted(byAge); }
+  get lists() { return this.allLists.filter((list) => !list.is_inbox); }
+  get inbox() { return this.allLists.find((list) => list.is_inbox) ?? null; }
+  get shopLists() { return this.lists.filter((list) => this.chain(list.default_chain_id)); }
+  get occasions() { return this.lists.filter((list) => !list.default_chain_id); }
+
+  /** Artikel auf vorhandenen Listen, älteste zuerst. */
+  get items() {
+    return this.cached('items', () => this.live('item').filter((item) => this.list(item.list_id)).sort(byAge));
+  }
+
+  get products() {
+    return this.cached('products', () => {
+      const usage = new Map();
+      for (const item of this.items) usage.set(normalize(item.name), (usage.get(normalize(item.name)) ?? 0) + 1);
+      return new ProductIndex(this.live('product'), usage);
+    });
+  }
+
+  find(table, id) {
+    const row = id ? this.rows[table].get(id) : null;
+    return row && !row.deleted_at ? row : null;
+  }
+
+  item(id) { return this.find('item', id); }
+  list(id) { return this.find('shopping_list', id); }
+  chain(id) { return this.find('chain', id); }
+  person(id) { return this.find('person', id); }
+  category(id) { return this.find('category', id); }
+  isInbox(id) { return this.list(id)?.is_inbox === true; }
+  isOccasion(id) { const list = this.list(id); return !!list && !list.is_inbox && !list.default_chain_id; }
+
+  /** Der Bereich im Laden (mittlere Ebene), zu dem eine Kategorie gehört. */
+  area(categoryId) {
+    let category = this.category(categoryId);
+    while (category && category.level !== 2) category = this.category(category.parent_id);
+    return category;
+  }
+
+  /** Offene Artikel ohne Laden und Anlass, neueste zuerst. */
+  get undistributed() {
+    return this.items.filter((item) => !item.checked && this.isInbox(item.list_id)).reverse();
+  }
+
+  /**
+   * Was auf dieser Liste steht. Ein Artikel gehört zu genau einer Liste, erscheint aber bei jedem Laden, in dem es ihn
+   * geben soll. Deshalb ist er nach dem Abhaken überall erledigt.
+   */
+  itemsFor(list) {
+    const chainId = list.default_chain_id;
+    // Gibt es für eine Kette mehrere Listen, zeigt nur die erste auch Artikel von anderswo.
+    if (!chainId || this.listForChain(chainId)?.id !== list.id) return this.items.filter((item) => item.list_id === list.id);
+    return this.items.filter((item) => item.list_id === list.id ||
+      (item.chain_ids.includes(chainId) && !this.isInbox(item.list_id) && this.list(item.list_id).default_chain_id !== chainId));
+  }
+
+  /** Reihenfolge wie im Laden: nach Bereich, darin nach Name. */
+  inOrder(items) {
+    const position = (item) => this.area(item.category_id)?.position ?? Infinity;
+    return [...items].sort((a, b) => (position(a) - position(b) || 0) || byName(a, b));
+  }
+
+  listForChain(chainId) {
+    return this.lists.find((list) => list.default_chain_id === chainId) ?? null;
+  }
+
+  placeOf(item) {
+    const chainId = this.list(item.list_id)?.default_chain_id;
+    return place(this.isOccasion(item.list_id) ? item.list_id : null, new Set([...item.chain_ids, ...(chainId ? [chainId] : [])]));
+  }
+
+  /** "Rewe und Lidl", mit Anlass "Silvester (Rewe)", oder leer, wenn nichts davon mehr existiert. */
+  describe(p) {
+    const shops = joinNames(this.chains.filter((chain) => p.chainIds.includes(chain.id)).map((chain) => chain.name));
+    const occasion = this.list(p.occasionId)?.name;
+    if (!occasion) return shops;
+    return shops ? `${occasion} (${shops})` : occasion;
+  }
+
+  /** Wo ein Artikel dieses Namens zuletzt stand, oder null. */
+  lastPlace(name) {
+    const places = this.cached('lastPlace', () => {
+      // items ist nach Anlage sortiert, der letzte Eintrag gewinnt.
+      const found = this.items.filter((item) => !this.isInbox(item.list_id)).map((item) => [normalize(item.name), this.placeOf(item)]);
+      return new Map(found);
+    });
+    const last = places.get(normalize(name));
+    return last && this.describe(last) ? last : null;
+  }
+
+  // --- Anfangen ---------------------------------------------------------------------------------
+
+  /** Ohne Handy beginnen: Startkatalog, Haushalt und Topf anlegen. Kommt später eine App dazu, legt sie Doppeltes zusammen. */
+  prepare(catalog) {
+    if (this.rows.category.size === 0 && catalog) {
+      const chains = catalog.chain.map((chain) => ({ ...chain, category_ids: catalog.chain_category.filter((c) => c.chain_id === chain.id).map((c) => c.category_id) }));
+      for (const [table, rows] of [['category', catalog.category], ['chain', chains], ['product', catalog.product]]) {
+        rows.filter((row) => !this.rows[table].has(row.id)).forEach((row) => this.putRaw(table, row));
+      }
+    }
+    if (this.live('household').length === 0) {
+      this.put('household', { id: crypto.randomUUID(), name: 'Mein Haushalt', created_by: this.meId, deleted_at: null });
+    }
+    if (!this.inbox) this.newList('Noch zu verteilen', null, true);
+  }
+
+  get needsStart() {
+    return !this.inbox || this.live('household').length === 0;
+  }
+
+  // --- Listen und Läden -------------------------------------------------------------------------
+
+  newList(name, chainId = null, isInbox = false) {
+    const household = this.live('household').sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+    return this.put('shopping_list', {
+      id: crypto.randomUUID(), name: name.trim(), owner_id: this.meId, visibility: 'household', is_inbox: isInbox, household_id: household?.id ?? null,
+      default_chain_id: chainId, created_at: this.stamp(), deleted_at: null,
+    });
+  }
+
+  renameList(id, name) {
+    const list = this.list(id);
+    if (list && name.trim()) this.put('shopping_list', { ...list, name: name.trim() });
+  }
+
+  /** Löscht eine Liste. Artikel, die es auch in einem anderen Laden geben soll, bleiben dort stehen. */
+  deleteList(id) {
+    const list = this.list(id);
+    if (!list) return;
+    const chainId = list.default_chain_id;
+    const items = chainId ? this.items.filter((item) => !item.checked && item.chain_ids.includes(chainId)) : [];
+    this.put('shopping_list', { ...list, deleted_at: this.stamp() });
+    for (const item of items) {
+      const occasionId = this.isOccasion(item.list_id) ? item.list_id : null;
+      const rest = item.chain_ids.filter((other) => other !== chainId);
+      if (occasionId || rest.length) this.assign(item.id, place(occasionId, rest));
+    }
+  }
+
+  /** Jeder Laden bekommt eine Liste, sobald er gebraucht wird. */
+  shopList(chainId) {
+    const chain = this.chain(chainId);
+    return this.listForChain(chainId) ?? (chain && this.newList(chain.name, chainId));
+  }
+
+  addShop(name) {
+    const known = this.chains.find((chain) => normalize(chain.name) === normalize(name));
+    const color = SHOP_COLORS[this.chains.length % SHOP_COLORS.length];
+    const chain = known ?? this.put('chain', {
+      id: crypto.randomUUID(), name: name.trim(), color: parseInt(`FF${color.slice(1)}`, 16) | 0, created_by: this.meId, deleted_at: null,
+      category_ids: this.categories.filter((category) => category.level === 2).map((category) => category.id),
+    });
+    return this.shopList(chain.id);
+  }
+
+  // --- Artikel ----------------------------------------------------------------------------------
+
+  /**
+   * Schnelleingabe: "2x Hafermilch". Menge und Kategorie werden soweit möglich ergänzt.
+   * Antwort: { kind: 'added' | 'exists' | 'joined' | 'elsewhere', name, listName? } oder null bei leerem Text.
+   */
+  quickAdd(listId, text, evenIfElsewhere = false) {
+    const parsed = parseEntry(text);
+    if (!parsed.name) return null;
+    if (!evenIfElsewhere && this.isInbox(listId)) {
+      // Wer "Milch" eintippt, soll erfahren, dass sie schon auf der Rewe-Liste steht.
+      const key = normalize(parsed.name);
+      const other = this.items.find((item) => !item.checked && !this.isInbox(item.list_id) && normalize(item.name) === key);
+      if (other) return { kind: 'elsewhere', name: other.name, listName: this.describe(this.placeOf(other)) || this.list(other.list_id).name };
+    }
+    return this.add(listId, capitalize(parsed.name).slice(0, 120), parsed.quantity, parsed.unit);
+  }
+
+  add(listId, name, quantity = null, unit = null) {
+    const key = normalize(name);
+    const chainId = this.list(listId).default_chain_id;
+    const same = this.items.filter((item) => !item.checked && normalize(item.name) === key);
+    // Dasselbe bei einem anderen Laden. Anlässe zählen nicht, dort soll es getrennt bleiben.
+    const elsewhere = chainId ? same.filter((item) => item.list_id !== listId && this.list(item.list_id).default_chain_id) : [];
+    const existing = same.find((item) => item.list_id === listId) ?? elsewhere.find((item) => item.chain_ids.includes(chainId));
+    if (existing) {
+      if (quantity != null) this.put('item', { ...existing, quantity, unit });
+      return { kind: 'exists', id: existing.id, name: existing.name };
+    }
+    // Mit eigener Menge ist wohl ein zweiter Einkauf gemeint, ohne reicht es, ihn hier oder dort zu bekommen.
+    if (elsewhere.length && quantity == null && !elsewhere[0].only_at_chain) {
+      const item = elsewhere[0];
+      this.assign(item.id, place(null, [...item.chain_ids, chainId]));
+      return { kind: 'joined', id: item.id, name: item.name };
+    }
+    const product = this.products.guess(name);
+    const item = this.put('item', {
+      id: crypto.randomUUID(), list_id: listId, name, quantity, unit, category_id: product?.category_id ?? null, note: null, url: null,
+      // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
+      product_id: product && normalize(product.name) === key ? product.id : null,
+      only_at_chain: false, added_by: this.meId, checked: false, checked_by: null, checked_at: null, checked_store_id: null, checked_chain_id: null,
+      created_at: this.stamp(), deleted_at: null, chain_ids: chainId ? [chainId] : [], requesters: [],
+    });
+    return { kind: 'added', id: item.id, name };
+  }
+
+  /** Ordnet einen Artikel einem Anlass und beliebig vielen Läden zu. */
+  assign(id, target) {
+    const item = this.item(id);
+    if (!item) return;
+    const chainIds = [...new Set(target.chainIds)].filter((chainId) => this.chain(chainId));
+    const shops = chainIds.map((chainId) => this.shopList(chainId));
+    const current = this.list(item.list_id);
+    // Bleibt möglichst, wo er ist, sonst würde der Abgleich unnötig viel übertragen.
+    const stays = current && chainIds.includes(current.default_chain_id) ? current : null;
+    const home = this.list(target.occasionId) ?? stays ?? shops[0] ?? this.inbox;
+    this.put('item', { ...item, list_id: home.id, chain_ids: chainIds, only_at_chain: item.only_at_chain && chainIds.length > 0 });
+  }
+
+  /** Ziehen mit der Maus: aus `from` heraus nach `to`. Weitere Läden und der Anlass bleiben, wenn sie nicht gemeint sind. */
+  move(id, from, to) {
+    const item = this.item(id);
+    if (!item || from?.id === to.id) return;
+    const now = this.placeOf(item);
+    if (to.is_inbox) return this.assign(id, place());
+    if (!to.default_chain_id) return this.assign(id, place(to.id, now.chainIds));
+    this.assign(id, place(now.occasionId, [...now.chainIds.filter((chainId) => chainId !== from?.default_chain_id), to.default_chain_id]));
+  }
+
+  setChecked(id, checked) {
+    const item = this.item(id);
+    if (!item || item.checked === checked) return;
+    if (!checked && this.now() - time(item.checked_at) > HALF_DAY) {
+      // Wieder nötig, nicht verklickt: Der alte Kauf bleibt stehen, sonst ginge der Rhythmus verloren.
+      this.put('item', {
+        ...item, id: crypto.randomUUID(), checked: false, checked_by: null, checked_at: null, checked_store_id: null, checked_chain_id: null,
+        added_by: this.meId, created_at: this.stamp(),
+      });
+      return;
+    }
+    this.put('item', { ...item, checked, checked_by: checked ? this.meId : null, checked_at: checked ? this.stamp() : null, checked_store_id: null, checked_chain_id: null });
+  }
+
+  /** draft: name, quantity, unit, category_id, note, url, only_at_chain, requesters, place */
+  updateItem(id, draft) {
+    const old = this.item(id);
+    if (!old) return;
+    const { place: target, ...fields } = draft;
+    const product = this.learnCategory(draft.name, draft.category_id, old);
+    this.put('item', { ...old, ...fields, product_id: product?.id ?? null });
+    this.assign(id, target);
+  }
+
+  deleteItem(id) {
+    const item = this.item(id);
+    if (item) this.put('item', { ...item, deleted_at: this.stamp() });
+  }
+
+  /** Merkt sich eine selbst gewählte Kategorie als eigenes Produkt, damit sie nächstes Mal stimmt. */
+  learnCategory(name, categoryId, old) {
+    const known = this.products.exact(name);
+    if (!categoryId || known?.category_id === categoryId) return known;
+    if (categoryId === old.category_id && normalize(name) === normalize(old.name)) return known;
+    // Ohne Person (noch kein Handy verbunden) lässt sich Eigenes nicht vom Startkatalog unterscheiden.
+    if (known && (known.created_by || !this.meId)) return this.put('product', { ...known, category_id: categoryId });
+    return this.put('product', { id: crypto.randomUUID(), name, category_id: categoryId, icon: null, created_by: this.meId, deleted_at: null });
+  }
+}

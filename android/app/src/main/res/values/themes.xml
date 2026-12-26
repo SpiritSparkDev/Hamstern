@@ -1,0 +1,4 @@
+<resources>
+    <style name="Theme.Hamstern" parent="android:Theme.Material.Light.NoActionBar" />
+    <color name="launcher_background">#FFC93C</color>
+</resources>

@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Hamstern" parent="android:Theme.Material.NoActionBar" />
+</resources>

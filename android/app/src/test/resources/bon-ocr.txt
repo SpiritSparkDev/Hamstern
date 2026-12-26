@@ -1,0 +1,24 @@
+REWE
+Musterstr. 1
+12345 Musterstadt
+
+EUR
+HAFERDRINK BIO                   1,909 B       .
+ZStRX    8,95
+BANANE                           1,06 B
+0,532 kg X    1,99 EUR/kg
+KAESE GOUDA JUNG                 2,49 B
+BUTTER MILDGESAEUERT             2,19 B
+MEHL TYPE 405                    0,79 B
+EIER FREILAND 10ER               3,29 B
+TASCHENTUECHER 30X10             2,45 A
+TK PIZZA SALAMI                  2,99 B
+SPUELMITTEL                      1,15 A
+JOGHURT NATUR 3,8%               1,55 B       ;
+3 Stk x    9,45
+PFAND 0,25 EURO                  0,50 A *
+SUMME                  EUR      20,16
+1234
+
+22.12.2026    14:35   Bon-Nr.:
+

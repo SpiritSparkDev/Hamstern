@@ -1,0 +1,10 @@
+# Für Server, auf denen schon ein Webserver oder Reverse Proxy auf Port 80 und 443 läuft.
+# Caddy bleibt aus. Hamstern ist nur auf dem Server selbst unter 127.0.0.1:8090 erreichbar, dorthin
+# leitet der vorhandene Proxy weiter. setup.sh trägt diese Datei bei Bedarf selbst in .env ein (COMPOSE_FILE).
+services:
+  server:
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8090}:8080"
+
+  caddy:
+    profiles: ["nicht-starten"]

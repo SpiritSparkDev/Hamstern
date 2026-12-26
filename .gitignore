@@ -6,3 +6,4 @@ build/
 local.properties
 deploy/.env
 deploy/backups/
+deploy/web/

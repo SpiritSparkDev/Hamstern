@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Hamstern</string>
+    <string name="share_list">Auf die Einkaufsliste</string>
+    <string name="share_receipt">Kassenzettel einlesen</string>
+    <string name="widget_description">Offene Artikel sehen und neue eintippen</string>
+    <string name="widget_add">Artikel eintippen</string>
+    <string name="widget_shop">Einkaufen</string>
+</resources>

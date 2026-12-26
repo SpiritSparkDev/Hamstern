@@ -1,0 +1,148 @@
+// Regeln der Webseite. Start im Ordner server: node --test src/test/js/
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { beforeEach, test } from 'node:test';
+import { Book, place } from '../../main/resources/web/js/logic.js';
+import { formatQuantity, lastEntry, parseEntry, parseQuantity, splitEntries } from '../../main/resources/web/js/text.js';
+
+const catalog = JSON.parse(readFileSync(new URL('../../main/resources/web/catalog.json', import.meta.url)));
+let clock;
+let book;
+const chain = (name) => book.chains.find((c) => c.name === name).id;
+const named = (name) => book.items.filter((item) => item.name === name);
+const on = (list) => book.itemsFor(list).filter((item) => !item.checked).map((item) => item.name);
+
+beforeEach(() => {
+  clock = Date.parse('2026-12-26T20:00:00Z');
+  book = new Book(() => (clock += 1000));
+  book.load({ me_id: null, tables: {} });
+  book.prepare(catalog);
+});
+
+test('reads quantities like the app', () => {
+  const cases = {
+    '2 Milch': ['Milch', 2, null], '2x Milch': ['Milch', 2, null], '500g Mehl': ['Mehl', 500, 'g'], '1,5 l Cola': ['Cola', 1.5, 'l'],
+    '3 Dosen Mais': ['Mais', 3, 'Dose'], 'Milch 2x': ['Milch', 2, null], '7up': ['7up', null, null], 'Vitamin B 12': ['Vitamin B 12', null, null],
+    'Milch': ['Milch', null, null], 'constructor 2 x': ['constructor', 2, null],
+  };
+  for (const [text, [name, quantity, unit]] of Object.entries(cases)) assert.deepEqual(parseEntry(text), { name, quantity, unit }, text);
+  assert.deepEqual(splitEntries('1,5 l Milch, 6 Eier und 3 Zwiebeln; Salz und Pfeffer'), ['1,5 l Milch', '6 Eier', '3 Zwiebeln', 'Salz und Pfeffer']);
+  assert.equal(lastEntry('Milch, 2 Ei'), '2 Ei');
+  assert.equal(formatQuantity(2, 'Dose'), '2 Dosen');
+  assert.equal(formatQuantity(1.5, null), '1,5×');
+  assert.deepEqual(['1,5', '0', 'x', '', '-1'].map(parseQuantity), [1.5, null, null, null, null]);
+});
+
+test('a new account starts with catalog, household and inbox', () => {
+  assert.equal(book.needsStart, false);
+  assert.deepEqual(book.chains.map((c) => c.name), ['Edeka', 'Globus', 'Lidl', 'Netto', 'Rewe']);
+  const { tables } = book.export();
+  assert.equal(tables.product.length, catalog.product.length);
+  assert.equal(tables.product[0].updated_at, catalog.product[0].updated_at);
+  assert.equal(tables.chain_category.length, catalog.chain_category.length);
+  assert.equal(tables.shopping_list[0].is_inbox, true);
+});
+
+test('adds with quantity and category, and knows what is already there', () => {
+  assert.equal(book.quickAdd(book.inbox.id, '2 l dinkelmehl').kind, 'added');
+  const [item] = named('Dinkelmehl');
+  assert.deepEqual([item.quantity, item.unit, item.product_id], [2, 'l', null]);
+  assert.equal(book.category(item.category_id).name, book.category(book.products.exact('Mehl').category_id).name);
+  assert.equal(book.quickAdd(book.inbox.id, '3 Dinkelmehl').kind, 'exists');
+  assert.equal(named('Dinkelmehl')[0].quantity, 3);
+  assert.equal(book.quickAdd(book.inbox.id, '  '), null);
+});
+
+test('one item in several shops is done everywhere', () => {
+  const { id } = book.quickAdd(book.inbox.id, 'Milch');
+  book.assign(id, place(null, [chain('Rewe'), chain('Lidl')]));
+  const [rewe, lidl] = ['Rewe', 'Lidl'].map((name) => book.listForChain(chain(name)));
+  assert.deepEqual([on(rewe), on(lidl), book.undistributed], [['Milch'], ['Milch'], []]);
+  assert.equal(book.describe(book.lastPlace('milch')), 'Lidl und Rewe');
+  assert.equal(book.quickAdd(book.inbox.id, 'Milch').listName, 'Lidl und Rewe');
+  book.setChecked(id, true);
+  assert.deepEqual([on(rewe), on(lidl)], [[], []]);
+  assert.ok(book.export().tables.item[0].checked_at);
+});
+
+test('typing it for a second shop joins both, unless a quantity is given', () => {
+  const rewe = book.shopList(chain('Rewe'));
+  const lidl = book.shopList(chain('Lidl'));
+  book.quickAdd(rewe.id, 'Butter');
+  assert.equal(book.quickAdd(lidl.id, 'Butter').kind, 'joined');
+  assert.equal(named('Butter').length, 1);
+  book.quickAdd(rewe.id, 'Eier');
+  assert.equal(book.quickAdd(lidl.id, '6 Eier').kind, 'added');
+  assert.equal(named('Eier').length, 2);
+});
+
+test('dragging moves between shops and keeps the occasion', () => {
+  const rewe = book.shopList(chain('Rewe'));
+  const lidl = book.shopList(chain('Lidl'));
+  const party = book.newList('Silvester');
+  const { id } = book.quickAdd(rewe.id, 'Sekt');
+  book.move(id, rewe, lidl);
+  assert.deepEqual([on(rewe), on(lidl)], [[], ['Sekt']]);
+  book.move(id, lidl, party);
+  assert.equal(book.describe(book.placeOf(book.item(id))), 'Silvester (Lidl)');
+  book.move(id, lidl, rewe);
+  assert.equal(book.describe(book.placeOf(book.item(id))), 'Silvester (Rewe)');
+  book.move(id, party, book.inbox);
+  assert.deepEqual(book.undistributed.map((item) => item.id), [id]);
+});
+
+test('deleting a shop list keeps what another shop also has, and undo restores all', () => {
+  const rewe = book.shopList(chain('Rewe'));
+  const both = book.quickAdd(rewe.id, 'Milch').id;
+  book.assign(both, place(null, [chain('Rewe'), chain('Lidl')]));
+  book.quickAdd(rewe.id, 'Brot');
+  const { undo } = book.change(() => book.deleteList(rewe.id));
+  assert.deepEqual(on(book.listForChain(chain('Lidl'))), ['Milch']);
+  assert.equal(named('Brot').length, 0);
+  undo();
+  assert.deepEqual(on(book.listForChain(chain('Rewe'))).sort(), ['Brot', 'Milch']);
+});
+
+test('undo removes what was new', () => {
+  const { undo } = book.change(() => book.quickAdd(book.inbox.id, 'Milch'));
+  undo();
+  assert.equal(named('Milch').length, 0);
+  assert.ok(book.export().tables.item[0].deleted_at);
+});
+
+test('unchecking an old purchase buys it again', () => {
+  const { id } = book.quickAdd(book.shopList(chain('Rewe')).id, 'Milch');
+  book.setChecked(id, true);
+  clock += 24 * 3600 * 1000;
+  book.setChecked(id, false);
+  assert.deepEqual(named('Milch').map((item) => item.checked), [true, false]);
+  assert.deepEqual(named('Milch')[1].chain_ids, [chain('Rewe')]);
+});
+
+test('editing learns the category', () => {
+  const { id } = book.quickAdd(book.inbox.id, 'Milch');
+  const other = book.categories.find((c) => c.name === 'Tiefkühlprodukte').id;
+  const { name, quantity, unit, note, url, requesters } = book.item(id);
+  book.updateItem(id, { name, quantity, unit, note, url, requesters, only_at_chain: true, category_id: other, place: place() });
+  assert.equal(book.item(id).only_at_chain, false);
+  assert.equal(book.products.exact('Milch').category_id, other);
+});
+
+test('what changes while saving stays, and the known row is always outbid', () => {
+  const { id } = book.quickAdd(book.inbox.id, 'Milch');
+  const sent = book.pending();
+  const answer = book.export(sent);
+  book.quickAdd(book.inbox.id, '2 Milch');
+  book.confirm(sent);
+  book.load(answer);
+  assert.equal(book.item(id).quantity, 2);
+  assert.equal(book.pending().size, 1);
+
+  // Die Uhr dieses Rechners geht nach.
+  const ahead = book.export();
+  ahead.tables.item[0].updated_at = '2027-03-01T00:00:00.123456+00:00';
+  book.confirm(book.pending());
+  book.load({ ...answer, tables: { ...answer.tables, item: ahead.tables.item } });
+  book.setChecked(id, true);
+  assert.ok(Date.parse(book.export().tables.item[0].updated_at) > Date.parse('2027-03-01T00:00:00.123Z'));
+});

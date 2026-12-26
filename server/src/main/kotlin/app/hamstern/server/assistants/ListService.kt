@@ -1,0 +1,211 @@
+package app.hamstern.server.assistants
+
+import app.hamstern.server.db.Db
+import app.hamstern.server.db.exec
+import app.hamstern.server.db.query
+import app.hamstern.server.db.uuid
+import app.hamstern.server.db.uuidOrNull
+import app.hamstern.server.sync.LockedSpace
+import app.hamstern.server.sync.bumpRevision
+import app.hamstern.server.sync.lockSpace
+import java.math.BigDecimal
+import java.sql.Connection
+import java.util.UUID
+
+/** Ein Wunsch vom Assistenten. [list]: Name eines Ladens oder einer Liste, leer = noch zu verteilen. */
+class NewItem(val name: String, val quantity: BigDecimal?, val unit: String?, val note: String?, val list: String?)
+
+/** Etwas, das der Assistent verstehen und dem Menschen weitergeben kann. */
+class ToolException(override val message: String) : RuntimeException(message)
+
+/**
+ * Liest und ändert Listen für Assistenten. Verhält sich wie die Schnelleingabe der App (Repository.quickAdd): Was schon
+ * offen auf einer Liste steht, kommt nicht noch einmal dazu. Private Listen gibt es auf dem Server nicht.
+ */
+class ListService(private val db: Db) {
+    private class ListRow(val id: UUID, val name: String, val inbox: Boolean, val chainId: UUID?)
+    private class Chain(val id: UUID, val name: String)
+    private class OpenItem(val id: UUID, val name: String, var listId: UUID, var quantity: BigDecimal?, var unit: String?, val note: String?, val chainIds: MutableSet<UUID>, val onlyThere: Boolean)
+
+    /** Ziel eines Artikels. [chain] gesetzt = Laden. */
+    private class Target(val list: ListRow, val chain: Chain?)
+
+    private inner class State(val c: Connection, val space: LockedSpace) {
+        val chains = c.query("SELECT id, name FROM chain WHERE space_id = ? AND deleted_at IS NULL ORDER BY name", space.id) { Chain(it.uuid("id"), it.getString("name")) }
+        val lists = c.query(
+            "SELECT id, name, is_inbox, default_chain_id FROM shopping_list WHERE space_id = ? AND deleted_at IS NULL ORDER BY created_at, id", space.id,
+        ) { ListRow(it.uuid("id"), it.getString("name"), it.getBoolean("is_inbox"), it.uuidOrNull("default_chain_id")) }.toMutableList()
+        val inbox = lists.firstOrNull { it.inbox } ?: throw ToolException(NOT_SYNCED)
+        val open = c.query(
+            "SELECT i.id, i.name, i.list_id, i.quantity, i.unit, i.note, i.only_at_chain, " +
+                "ARRAY(SELECT chain_id FROM item_chain x WHERE x.space_id = i.space_id AND x.item_id = i.id) AS chains " +
+                "FROM item i JOIN shopping_list l ON l.space_id = i.space_id AND l.id = i.list_id AND l.deleted_at IS NULL " +
+                "WHERE i.space_id = ? AND NOT i.checked AND i.deleted_at IS NULL ORDER BY i.created_at, i.id", space.id,
+        ) {
+            OpenItem(
+                it.uuid("id"), it.getString("name"), it.uuid("list_id"), it.getBigDecimal("quantity"), it.getString("unit"), it.getString("note"),
+                (it.getArray("chains").array as Array<*>).mapTo(mutableSetOf()) { id -> id as UUID }, it.getBoolean("only_at_chain"),
+            )
+        }.toMutableList()
+
+        fun list(id: UUID) = lists.first { it.id == id }
+
+        /** Alle Orte, an denen ein Artikel steht: seine Liste und die Läden, für die er notiert ist. */
+        fun places(item: OpenItem): List<String> {
+            val list = list(item.listId)
+            val shops = chains.filter { it.id in item.chainIds || it.id == list.chainId }.map { it.name }
+            return if (list.chainId == null) listOf(list.name) + shops else shops.ifEmpty { listOf(list.name) }
+        }
+
+        fun find(name: String): Target? {
+            val key = normalize(name)
+            chains.firstOrNull { normalize(it.name) == key }?.let { chain ->
+                return Target(lists.firstOrNull { it.chainId == chain.id } ?: createShopList(chain), chain)
+            }
+            val list = lists.firstOrNull { normalize(it.name) == key } ?: return null
+            return Target(list, chains.firstOrNull { it.id == list.chainId })
+        }
+
+        /** Jeder Laden bekommt beim ersten Artikel eine eigene Liste, wie in der App. */
+        private fun createShopList(chain: Chain): ListRow {
+            val list = ListRow(UUID.randomUUID(), chain.name, false, chain.id)
+            c.exec(
+                "INSERT INTO shopping_list (space_id, id, name, owner_id, visibility, household_id, default_chain_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'household', " +
+                    "(SELECT id FROM household WHERE space_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1), ?, $NOW, $NOW)",
+                space.id, list.id, list.name, space.personId, space.id, chain.id,
+            )
+            lists += list
+            return list
+        }
+    }
+
+    suspend fun add(userId: UUID, items: List<NewItem>): String = db.sql {
+        val space = lockSpace(userId)
+        val state = State(this, space)
+        val products = ProductIndex(
+            query("SELECT id, name, category_id, created_by FROM product WHERE space_id = ? AND deleted_at IS NULL", space.id) {
+                KnownProduct(it.uuid("id"), it.getString("name"), it.uuidOrNull("category_id"), it.uuidOrNull("created_by") != null)
+            },
+        )
+        val lines = items.map { item ->
+            val target = item.list?.let { state.find(it) }
+            val line = addOne(state, products, item, target ?: Target(state.inbox, null))
+            if (item.list != null && target == null) "$line Eine Liste „${item.list}“ gibt es nicht. Vorhanden: ${names(state)}." else line
+        }
+        bumpRevision(space.id)
+        lines.joinToString("\n")
+    }
+
+    private fun Connection.addOne(state: State, products: ProductIndex, wish: NewItem, target: Target): String {
+        val key = normalize(wish.name)
+        val chain = target.chain
+        val same = state.open.filter { normalize(it.name) == key }
+        // Was für einen Anlass gesammelt wird, bleibt getrennt vom übrigen Einkauf.
+        fun isOccasion(item: OpenItem) = state.list(item.listId).let { !it.inbox && it.chainId == null }
+        val here = when {
+            chain != null -> same.firstOrNull { it.listId == target.list.id } ?: same.firstOrNull { chain.id in it.chainIds }
+            target.list.inbox -> same.firstOrNull { !isOccasion(it) }
+            else -> same.firstOrNull { it.listId == target.list.id }
+        }
+        if (here != null) {
+            val changed = update(state, here, wish)
+            return "„${here.name}“ steht schon auf ${place(state, here)}" + if (changed) ", jetzt mit ${amount(here.quantity, here.unit)}." else "."
+        }
+        if (chain != null) {
+            // Noch nicht verteilt: Dann ist genau dieser Artikel gemeint, und er kommt jetzt zu seinem Laden.
+            same.firstOrNull { state.list(it.listId).inbox }?.let {
+                exec("UPDATE item SET list_id = ?, updated_at = $NOW WHERE space_id = ? AND id = ?", target.list.id, state.space.id, it.id)
+                addChain(state, it, chain)
+                it.listId = target.list.id
+                update(state, it, wish)
+                return "„${it.name}“ war noch nicht verteilt und steht jetzt auf ${place(state, it)}."
+            }
+            // Ohne eigene Menge reicht es, den Artikel in einem der beiden Läden zu bekommen.
+            same.firstOrNull { wish.quantity == null && !it.onlyThere && !isOccasion(it) }?.let {
+                exec("UPDATE item SET updated_at = $NOW WHERE space_id = ? AND id = ?", state.space.id, it.id)
+                addChain(state, it, chain)
+                update(state, it, wish)
+                return "„${it.name}“ stand schon auf einer Liste und ist jetzt auf ${place(state, it)}."
+            }
+        }
+        val name = wish.name.replaceFirstChar { it.uppercase() }
+        val product = products.guess(name)
+        val item = OpenItem(UUID.randomUUID(), name, target.list.id, wish.quantity, wish.unit, wish.note, mutableSetOf(), false)
+        exec(
+            "INSERT INTO item (space_id, id, list_id, product_id, name, quantity, unit, category_id, note, added_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $NOW, $NOW)",
+            // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
+            state.space.id, item.id, item.listId, product?.takeIf { normalize(it.name) == key }?.id, name, wish.quantity, wish.unit, product?.categoryId, wish.note, state.space.personId,
+        )
+        if (chain != null) addChain(state, item, chain)
+        state.open += item
+        return "„${describe(item)}“ eingetragen auf ${place(state, item)}."
+    }
+
+    private fun Connection.addChain(state: State, item: OpenItem, chain: Chain) {
+        if (item.chainIds.add(chain.id)) exec("INSERT INTO item_chain (space_id, item_id, chain_id) VALUES (?, ?, ?)", state.space.id, item.id, chain.id)
+    }
+
+    private fun Connection.update(state: State, item: OpenItem, wish: NewItem): Boolean {
+        val newAmount = wish.quantity != null && (item.quantity?.compareTo(wish.quantity) != 0 || item.unit != wish.unit)
+        if (newAmount) {
+            item.quantity = wish.quantity
+            item.unit = wish.unit
+        }
+        if (newAmount || wish.note != null) {
+            exec(
+                "UPDATE item SET quantity = ?, unit = ?, note = coalesce(?, note), updated_at = $NOW WHERE space_id = ? AND id = ?",
+                item.quantity, item.unit, wish.note, state.space.id, item.id,
+            )
+        }
+        return newAmount
+    }
+
+    suspend fun show(userId: UUID): String = db.sql {
+        val state = State(this, lockSpace(userId))
+        val sections = state.lists.map { list ->
+            // Ein Artikel gehört zu einer Liste, erscheint aber bei jedem Laden, in dem es ihn geben soll.
+            val rows = state.open.filter { it.listId == list.id || (list.chainId != null && list.chainId in it.chainIds) }
+            val kind = when { list.inbox -> " (keinem Laden zugeteilt)"; list.chainId != null -> " (Laden)"; else -> " (Anlass)" }
+            "${list.name}$kind:\n" + if (rows.isEmpty()) "  nichts offen" else rows.joinToString("\n") { "- ${describe(it)}${it.note?.let { n -> " [$n]" }.orEmpty()}" }
+        }
+        (sections + "Bekannte Läden: ${state.chains.joinToString { it.name }}").joinToString("\n\n")
+    }
+
+    suspend fun remove(userId: UUID, names: List<String>, list: String?): String = db.sql {
+        val space = lockSpace(userId)
+        val state = State(this, space)
+        val listKey = list?.let(::normalize)
+        val lines = names.map { name ->
+            val key = normalize(name)
+            val hits = state.open.filter { normalize(it.name) == key && (listKey == null || state.places(it).any { p -> normalize(p) == listKey }) }
+            when (hits.size) {
+                0 -> "„$name“ steht ${if (list == null) "auf keiner Liste" else "nicht auf „$list“"}."
+                1 -> {
+                    val item = hits.single()
+                    val where = place(state, item)
+                    exec("UPDATE item SET deleted_at = $NOW, updated_at = $NOW WHERE space_id = ? AND id = ?", space.id, item.id)
+                    state.open -= item
+                    "„${item.name}“ entfernt von $where."
+                }
+                else -> "„$name“ steht mehrmals da: ${hits.joinToString("; ") { place(state, it) }}. Nichts entfernt, bitte die Liste dazusagen."
+            }
+        }
+        bumpRevision(space.id)
+        lines.joinToString("\n")
+    }
+
+    private fun place(state: State, item: OpenItem) = state.places(item).joinToString(" und ") { "„$it“" }
+    private fun names(state: State) = (state.chains.map { it.name } + state.lists.filter { it.chainId == null }.map { it.name }).joinToString()
+    private fun describe(item: OpenItem) = if (item.quantity == null) item.name else "${amount(item.quantity, item.unit)} ${item.name}"
+    private fun amount(quantity: BigDecimal?, unit: String?): String {
+        val number = (quantity ?: BigDecimal.ONE).stripTrailingZeros().toPlainString().replace('.', ',')
+        return if (unit == null) "$number×" else "$number $unit"
+    }
+
+    private companion object {
+        /** Auf Millisekunden gekürzt, genauer speichert die App nicht. */
+        const val NOW = "date_trunc('milliseconds', now())"
+        const val NOT_SYNCED =
+            "Hamstern kennt noch keine Listen. Öffne die Hamstern-App, melde dich unter Einstellungen, „Eigener Server“ an und warte den ersten Abgleich ab."
+    }
+}

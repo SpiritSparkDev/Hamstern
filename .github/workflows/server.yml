@@ -1,0 +1,49 @@
+name: Server
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "deploy/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", "deploy/**", ".github/workflows/server.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests (PostgreSQL via Testcontainers)
+        run: ./gradlew test
+      - name: Regeln der Webseite
+        run: node --test src/test/js/logic.test.mjs
+      - name: Docker-Image bauen
+        run: docker build -t hamstern-server:ci .
+      - name: Einrichtung durchspielen
+        working-directory: deploy
+        run: |
+          # Mit belegtem Port 80, wie neben Plesk oder nginx.
+          docker run -d --name belegt -p 80:80 caddy:2-alpine
+          DOMAIN=localhost ./setup.sh
+          grep -q "^COMPOSE_FILE=.*proxy" .env
+          curl -fsS http://127.0.0.1:8090/health
+          docker compose down -v && docker rm -f belegt
+          # Mit Caddy. Manche Runner belegen 443 auf 127.0.0.2, deshalb hier nur auf 127.0.0.1 statt überall.
+          sed -i '/^COMPOSE_FILE=/d; /^LOCAL_PORT=/d' .env
+          printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > "$RUNNER_TEMP/ci.yml"
+          echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP/ci.yml" >> .env
+          ./setup.sh
+          curl --retry 10 --retry-delay 2 --retry-all-errors -fsSk https://localhost/health
+          ./backup.sh
+          # Die Webseite kommt aus dem offenen Ordner, und der Server läuft nicht als root.
+          echo "/* selbst geändert */" | sudo tee -a web/css/hamstern.css
+          curl -fsSk https://localhost/css/hamstern.css | grep "selbst geändert"
+          docker compose exec -T server sh -c 'grep "^Uid:.*10001" /proc/1/status'
+          docker compose down -v

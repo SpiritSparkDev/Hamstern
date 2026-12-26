@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>Hamstern</title>
+  <link rel="icon" href="img/hamster.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/hamstern.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+<main id="login" class="login" hidden>
+  <img class="login-logo" src="img/hamster.svg" alt="" width="112" height="112">
+  <h1>Hamstern</h1>
+  <form id="login-form">
+    <p id="login-hint" class="muted login-hint">Melde dich mit demselben Konto an wie in der App.</p>
+    <label data-register hidden>Name <input name="name" maxlength="80" autocomplete="name"></label>
+    <label>E-Mail <input name="email" type="email" autocomplete="username" required></label>
+    <label>Passwort <input name="password" type="password" autocomplete="current-password" required></label>
+    <label data-register hidden>Registrierungscode <input name="code" autocomplete="off" autocapitalize="none"></label>
+    <p id="login-error" class="error" role="alert"></p>
+    <button class="main" type="submit">Anmelden</button>
+    <button class="plain" type="button" id="login-switch">Neues Konto anlegen</button>
+  </form>
+</main>
+
+<div id="page" hidden>
+  <header class="top">
+    <img src="img/hamster.svg" alt="" width="40" height="40">
+    <h1>Hamstern</h1>
+    <span id="status" class="status" role="status"></span>
+    <button id="new-list" class="plain">Neue Liste</button>
+    <button id="logout" class="plain">Abmelden</button>
+  </header>
+
+  <nav id="tabs" class="tabs" aria-label="Listen"></nav>
+
+  <main class="board">
+    <section id="inbox" class="column inbox" data-view="inbox" aria-labelledby="inbox-title">
+      <header><h2 id="inbox-title">Noch zu verteilen</h2><span class="count" id="inbox-count"></span></header>
+      <div id="inbox-entry"></div>
+      <div class="inbox-tools">
+        <button id="as-last-time" class="soft" hidden></button>
+        <button id="pick-all" class="plain" hidden>Alle auswählen</button>
+      </div>
+      <ul id="inbox-items" class="items"></ul>
+      <p id="inbox-empty" class="empty">Schreib auf, was fehlt. Danach verteilst du es auf Läden und Listen.</p>
+      <div id="distribute" class="distribute" hidden>
+        <h3 id="distribute-title"></h3>
+        <div id="distribute-place"></div>
+        <button id="distribute-go" class="main"></button>
+      </div>
+    </section>
+    <div id="lists" class="lists"></div>
+  </main>
+</div>
+
+<dialog id="dialog"></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<noscript><p class="empty">Hamstern braucht JavaScript.</p></noscript>
+</body>
+</html>
