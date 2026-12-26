@@ -19,7 +19,7 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
 - App per QR-Code anmelden: Die Webseite zeigt ihn unter „App verbinden“, Adresse und Passwort muss man am Handy nicht eintippen
 - Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
 - Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
-- Webseite für den PC unter der eigenen Domain: eintragen, auf Läden und Listen verteilen, abhaken, mit demselben Konto wie die App
+- Webseite für den PC unter der eigenen Domain: eintragen, mit einem Klick auf Läden und Listen verteilen, nach Abteilungen sortiert abhaken, mit demselben Konto wie die App
 - Anbindung für KI-Assistenten: „Setz Toast und Sahne auf die Einkaufsliste“ (MCP mit OAuth 2.1)
 - Profilfotos werden neu kodiert (entfernt EXIF/GPS) und auf 512 px verkleinert
 - Rate-Limit auf Anmelde-Endpunkten, Health-Check unter `/health`

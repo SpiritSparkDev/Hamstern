@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { Book, place } from '../../main/resources/web/js/logic.js';
-import { formatQuantity, lastEntry, parseEntry, parseQuantity, splitEntries } from '../../main/resources/web/js/text.js';
+import { formatQuantity, lastEntry, parseEntry, parseQuantity, splitEntries, stepQuantity } from '../../main/resources/web/js/text.js';
 
 const catalog = JSON.parse(readFileSync(new URL('../../main/resources/web/catalog.json', import.meta.url)));
 let clock;
@@ -145,4 +145,36 @@ test('what changes while saving stays, and the known row is always outbid', () =
   book.load({ ...answer, tables: { ...answer.tables, item: ahead.tables.item } });
   book.setChecked(id, true);
   assert.ok(Date.parse(book.export().tables.item[0].updated_at) > Date.parse('2027-03-01T00:00:00.123Z'));
+});
+
+test('plus and minus step in sensible amounts', () => {
+  assert.deepEqual([[null, null, 1], [2, null, -1], [1, null, -1], [null, null, -1]].map((args) => stepQuantity(...args)), [2, 1, 1, null]);
+  assert.deepEqual([[500, 'g', 1], [50, 'g', -1], [1.5, 'l', -1], [null, 'kg', 1]].map((args) => stepQuantity(...args)), [550, 50, 1, 0.5]);
+  const { id } = book.quickAdd(book.inbox.id, '2 l Milch');
+  book.setQuantity(id, 2.5);
+  assert.deepEqual([book.item(id).quantity, book.item(id).unit], [2.5, 'l']);
+});
+
+test('suggests what was bought often and is not on a list', () => {
+  const buy = (list, name) => book.setChecked(book.quickAdd(list.id, name).id, true);
+  const [rewe, lidl] = ['Rewe', 'Lidl'].map((name) => book.shopList(chain(name)));
+  for (let i = 0; i < 3; i++) buy(rewe, 'Milch');
+  for (let i = 0; i < 2; i++) buy(lidl, 'Brot');
+  buy(lidl, 'Sekt');
+  const names = (id) => book.often(id).map((entry) => entry.name);
+  assert.deepEqual([names(), names(chain('Lidl'))], [['Milch', 'Brot'], ['Brot']]);
+  book.quickAdd(book.inbox.id, 'milch');
+  assert.deepEqual(names(), ['Brot']);
+});
+
+test('groups by area, and only recent purchases count for this trip', () => {
+  const rewe = book.shopList(chain('Rewe'));
+  for (const name of ['Xyzzy', 'Milch', 'Bananen', 'Äpfel']) book.quickAdd(rewe.id, name);
+  const groups = book.byArea(book.itemsFor(rewe));
+  assert.deepEqual(groups.map((group) => group.items.map((item) => item.name)), [['Äpfel', 'Bananen'], ['Milch'], ['Xyzzy']]);
+  assert.equal(groups.at(-1).area, null);
+  book.setChecked(named('Milch')[0].id, true);
+  assert.equal(book.justBought(book.itemsFor(rewe)).length, 1);
+  clock += 13 * 3600 * 1000;
+  assert.equal(book.justBought(book.itemsFor(rewe)).length, 0);
 });

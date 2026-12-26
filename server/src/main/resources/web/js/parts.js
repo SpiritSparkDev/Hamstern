@@ -1,7 +1,7 @@
 // Bausteine der Oberfläche: Eingabefeld mit Vorschlägen, Auswahl von Läden und Listen, Fenster zum Bearbeiten.
 import { byId, h, icon } from './dom.js';
 import { place } from './logic.js';
-import { UNIT_CHOICES, formatNumber, lastEntry, parseEntry, parseQuantity } from './text.js';
+import { UNIT_CHOICES, formatNumber, formatQuantity, lastEntry, normalize, parseEntry, parseQuantity, stepQuantity } from './text.js';
 
 const hex = (color) => `#${(color & 0xffffff).toString(16).padStart(6, '0')}`;
 
@@ -26,6 +26,24 @@ export function categoryTile(book, categoryId) {
   return h('span', { class: `tile ${index < 0 ? '' : `tint-${index % 13}`}` }, icon(book.category(categoryId)?.icon ?? 'package'));
 }
 
+/** Quadrat in der Farbe des Ladens mit seinem Anfangsbuchstaben. Listen ohne Laden bekommen ein neutrales. */
+export function sign(name, chain) {
+  const element = h('span', { class: chain ? 'sign shop' : 'sign', 'aria-hidden': 'true' }, [...name][0]?.toUpperCase() ?? '');
+  return chain ? paint(element, chain) : element;
+}
+
+/** Menge mit − und +. onStep bekommt die neue Menge. */
+export function stepper(item, onStep) {
+  const button = (direction, label, name) => {
+    const next = stepQuantity(item.quantity, item.unit, direction);
+    return h('button', {
+      type: 'button', class: 'round quiet step', 'aria-label': `${label}: ${item.name}`, 'data-key': `${name} ${item.id}`,
+      disabled: next === item.quantity, onclick: () => onStep(next),
+    }, icon(name));
+  };
+  return h('span', { class: 'stepper' }, button(-1, 'Weniger', 'minus'), h('span', { class: 'amount' }, formatQuantity(item.quantity, item.unit)), button(1, 'Mehr', 'plus'));
+}
+
 let entryCount = 0;
 /** Eingabefeld. onSubmit bekommt den ganzen Text, auch "2 l Milch, 6 Eier". */
 export function entryBox(book, label, onSubmit) {
@@ -38,6 +56,12 @@ export function entryBox(book, label, onSubmit) {
   let hits = [];
   let active = -1;
 
+  // Damit nichts doppelt gekauft wird: Vorschläge zeigen, wo etwas schon steht.
+  const already = (product) => {
+    const item = book.items.find((other) => !other.checked && normalize(other.name) === normalize(product.name));
+    return item && h('span', { class: 'already' }, book.isInbox(item.list_id) ? 'noch zu verteilen' : `steht auf ${book.describe(book.placeOf(item))}`);
+  };
+
   const show = (products) => {
     hits = products;
     active = -1;
@@ -45,7 +69,7 @@ export function entryBox(book, label, onSubmit) {
       role: 'option', id: `${listId}-${i}`, 'aria-selected': 'false',
       // Vor dem Verlassen des Felds, sonst wäre die Liste schon zu.
       onpointerdown: (event) => { event.preventDefault(); take(product); },
-    }, categoryTile(book, product.category_id), product.name)));
+    }, categoryTile(book, product.category_id), h('span', {}, product.name), already(product))));
     list.hidden = hits.length === 0;
     input.setAttribute('aria-expanded', String(hits.length > 0));
     input.removeAttribute('aria-activedescendant');
@@ -158,14 +182,28 @@ export function itemDialog(book, item, onSave, onDelete) {
   showOnly();
   quantity.addEventListener('input', () => quantity.setCustomValidity(''));
 
+  const step = (direction, label, name) => h('button', {
+    type: 'button', class: 'round soft', 'aria-label': label,
+    onclick: () => {
+      const next = stepQuantity(parseQuantity(quantity.value), unit.value || null, direction);
+      quantity.value = next == null ? '' : formatNumber(next);
+      quantity.setCustomValidity('');
+    },
+  }, icon(name));
+  // Selten gebraucht, deshalb zugeklappt, außer es steht schon etwas drin.
+  const more = h('details', { class: 'wide more', open: Boolean(item.url) || shares.size > 0 }, h('summary', {}, 'Mehr Angaben'), h('div', { class: 'more-fields' },
+    h('label', {}, 'Kategorie', category),
+    h('label', {}, 'Link zum Produkt', url),
+    people.length > 1 && h('fieldset', {}, h('legend', {}, 'Auf Wunsch von'), h('div', { class: 'chips' }, people.map((p) => p.row)))));
+  // Zugeklappt könnte der Browser einen Fehler im Link nicht zeigen.
+  url.addEventListener('invalid', () => { more.open = true; });
+
   openDialog('Artikel bearbeiten', h('div', { class: 'fields' },
     h('label', { class: 'wide' }, 'Name', name),
-    h('label', {}, 'Menge', quantity), h('label', {}, 'Einheit', unit),
+    h('div', { class: 'quantity' }, h('label', {}, 'Menge', quantity), step(-1, 'Weniger', 'minus'), step(1, 'Mehr', 'plus')), h('label', {}, 'Einheit', unit),
     h('fieldset', { class: 'wide' }, h('legend', {}, 'Wohin'), picker, onlyRow),
-    h('label', { class: 'wide' }, 'Kategorie', category),
     h('label', { class: 'wide' }, 'Notiz', note),
-    h('label', { class: 'wide' }, 'Link zum Produkt', url),
-    people.length > 1 && h('fieldset', { class: 'wide' }, h('legend', {}, 'Auf Wunsch von'), h('div', { class: 'chips' }, people.map((p) => p.row))),
+    more,
   ), {
     more: [['Löschen', onDelete]],
     onSave: () => {
