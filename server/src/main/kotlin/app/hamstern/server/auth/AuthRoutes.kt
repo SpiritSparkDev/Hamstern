@@ -1,6 +1,7 @@
 package app.hamstern.server.auth
 
 import app.hamstern.server.api.ApiException
+import app.hamstern.server.api.CodeLoginRequest
 import app.hamstern.server.api.LoginRequest
 import app.hamstern.server.api.RefreshRequest
 import app.hamstern.server.api.RegisterRequest
@@ -43,6 +44,7 @@ fun Route.authRoutes(
     hasher: PasswordHasher,
     passwords: PasswordCheck,
     tokens: TokenService,
+    codes: LoginCodes,
     registrationCode: String?,
 ) {
     route("/auth") {
@@ -74,6 +76,15 @@ fun Route.authRoutes(
             post("/login") {
                 val req = call.receive<LoginRequest>()
                 val user = passwords.check(req.email, req.password) ?: throw unauthorized("invalid_credentials", "E-Mail oder Passwort falsch")
+                val issued = tokens.issue(user.id)
+                call.respond(TokenResponse(issued.accessToken, issued.refreshToken, issued.expiresInSeconds, user.toDto()))
+            }
+
+            // Mit dem QR-Code von der Webseite, siehe LoginCodeRoutes.
+            post("/code") {
+                val req = call.receive<CodeLoginRequest>()
+                val user = codes.redeem(req.code)?.let { users.findById(it) }
+                    ?: throw unauthorized("invalid_login_code", "Der QR-Code ist abgelaufen oder schon benutzt. Lass dir auf der Webseite einen neuen anzeigen.")
                 val issued = tokens.issue(user.id)
                 call.respond(TokenResponse(issued.accessToken, issued.refreshToken, issued.expiresInSeconds, user.toDto()))
             }

@@ -7,6 +7,7 @@ import app.hamstern.server.api.UpdateProfileRequest
 import app.hamstern.server.api.badRequest
 import app.hamstern.server.api.unauthorized
 import app.hamstern.server.assistants.GrantService
+import app.hamstern.server.auth.LoginCodes
 import app.hamstern.server.auth.PasswordHasher
 import app.hamstern.server.auth.TokenService
 import app.hamstern.server.auth.validateName
@@ -42,6 +43,7 @@ fun Route.userRoutes(
     users: UserRepository,
     hasher: PasswordHasher,
     tokens: TokenService,
+    codes: LoginCodes,
     avatars: AvatarStorage,
     grants: GrantService,
     db: Db,
@@ -68,6 +70,7 @@ fun Route.userRoutes(
             users.updatePasswordHash(user.id, hasher.hash(req.newPassword))
             // Alle anderen Sitzungen beenden; die App meldet sich danach neu an.
             tokens.revokeAll(user.id)
+            codes.revoke(user.id)
             grants.revokeAll(user.id)
             call.respond(HttpStatusCode.NoContent)
         }

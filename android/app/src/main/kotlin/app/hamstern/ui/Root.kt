@@ -77,6 +77,7 @@ import app.hamstern.ui.stores.ChainScreen
 import app.hamstern.ui.stores.LayoutScreen
 import app.hamstern.ui.stores.StoresScreen
 import app.hamstern.ui.sync.IncomingFile
+import app.hamstern.ui.sync.ServerScanScreen
 import app.hamstern.ui.sync.ServerScreen
 import app.hamstern.ui.sync.SyncScanScreen
 import app.hamstern.ui.sync.SyncScreen
@@ -117,6 +118,7 @@ object Routes {
     const val SYNC = "sync"
     const val SYNC_SCAN = "sync-scan"
     const val SERVER = "server"
+    const val SERVER_SCAN = "server-scan"
     const val DISTRIBUTE = "distribute"
     const val SHOP_START = "shop-start"
     const val SHOP = "shop"
@@ -243,6 +245,7 @@ private fun Main(ui: Ui, data: AppData) {
                 composable(Routes.SYNC) { SyncScreen(ui) }
                 composable(Routes.SYNC_SCAN) { SyncScanScreen(ui) }
                 composable(Routes.SERVER) { ServerScreen(ui) }
+                composable(Routes.SERVER_SCAN) { ServerScanScreen(ui) }
                 composable(Routes.DISTRIBUTE) { DistributeScreen(ui, data) }
                 composable(Routes.SHOP_START) { ShopStartScreen(ui, data) }
                 composable(Routes.SHOP) { ShopScreen(ui, data) }

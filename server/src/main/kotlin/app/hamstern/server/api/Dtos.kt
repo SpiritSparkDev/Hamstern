@@ -14,6 +14,17 @@ data class RegisterRequest(
 data class LoginRequest(val email: String, val password: String)
 
 @Serializable
+data class CodeLoginRequest(val code: String)
+
+/** [text] steckt im QR-Code, [qr] ist er fertig gezeichnet als SVG. */
+@Serializable
+data class LoginCodeResponse(val text: String, val qr: String, val expiresIn: Long)
+
+/** [state]: "open", "used" oder "none" (abgelaufen oder keiner angezeigt). */
+@Serializable
+data class LoginCodeStateResponse(val state: String)
+
+@Serializable
 data class RefreshRequest(val refreshToken: String)
 
 @Serializable

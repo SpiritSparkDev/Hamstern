@@ -10,10 +10,12 @@ import app.hamstern.server.assistants.assistantRoutes
 import app.hamstern.server.assistants.mcpRoutes
 import app.hamstern.server.assistants.oauthRoutes
 import app.hamstern.server.auth.AUTH_RATE_LIMIT
+import app.hamstern.server.auth.LoginCodes
 import app.hamstern.server.auth.PasswordCheck
 import app.hamstern.server.auth.PasswordHasher
 import app.hamstern.server.auth.TokenService
 import app.hamstern.server.auth.authRoutes
+import app.hamstern.server.auth.loginCodeRoutes
 import app.hamstern.server.db.Db
 import app.hamstern.server.sync.SyncService
 import app.hamstern.server.sync.syncRoutes
@@ -47,7 +49,7 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
-const val API_VERSION = "0.3.0"
+const val API_VERSION = "0.4.0"
 
 /** Mit "webseite" als Argument legt das Programm nur die Dateien der Webseite in den Ordner WEB_DIR, siehe start.sh. */
 fun main(args: Array<String>) {
@@ -67,6 +69,7 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
 
     val hasher = PasswordHasher()
     val tokens = TokenService(config.jwt, config.refreshTokenTtl, db)
+    val codes = LoginCodes()
     val users = UserRepository(db)
     val avatars = AvatarStorage(config.dataDir)
     val passwords = PasswordCheck(users, hasher)
@@ -87,7 +90,7 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
     installErrorHandling()
     install(RateLimit) {
         register(AUTH_RATE_LIMIT) {
-            rateLimiter(limit = 10, refillPeriod = 1.minutes)
+            rateLimiter(limit = config.authAttemptsPerMinute, refillPeriod = 1.minutes)
             // Hinter Caddy liefert origin.remoteHost die echte Client-IP (X-Forwarded-For).
             requestKey { it.request.origin.remoteHost }
         }
@@ -115,9 +118,10 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
         oauthRoutes(config.publicUrl, passwords, grants)
         mcpRoutes(config.publicUrl, grants, mcp)
         route("/api/v1") {
-            authRoutes(users, hasher, passwords, tokens, config.registrationCode)
+            authRoutes(users, hasher, passwords, tokens, codes, config.registrationCode)
             authenticate("jwt") {
-                userRoutes(users, hasher, tokens, avatars, grants, db)
+                userRoutes(users, hasher, tokens, codes, avatars, grants, db)
+                loginCodeRoutes(config.publicUrl, users, codes)
                 syncRoutes(users, sync)
                 assistantRoutes(config.publicUrl, users, grants)
             }

@@ -38,6 +38,8 @@ jobs:
           DATABASE_USER: postgres
           DATABASE_PASSWORD: check
           JWT_SECRET: nur-fuer-die-tests-in-der-ci-0123456789
+          # Die Tests melden sich öfter an als ein Mensch.
+          AUTH_ATTEMPTS_PER_MINUTE: 100
           DATA_DIR: ${{ runner.temp }}/hamstern
         run: |
           (cd server && ./gradlew installDist)

@@ -23,6 +23,9 @@ data class RegisterBody(val name: String, val email: String, val password: Strin
 data class LoginBody(val email: String, val password: String)
 
 @Serializable
+data class CodeBody(val code: String)
+
+@Serializable
 data class RefreshBody(val refreshToken: String)
 
 @Serializable
@@ -43,10 +46,25 @@ data class Assistant(val id: String, val name: String, val connectedAt: String, 
 @Serializable
 private data class ErrorAnswer(val error: String, val message: String)
 
+/** Der QR-Code, den die Webseite des Servers unter „App verbinden“ zeigt. */
+data class LoginCode(val url: String, val code: String) {
+    companion object {
+        private const val PREFIX = "hamstern:login:1:"
+
+        fun parse(text: String): LoginCode? {
+            if (!text.startsWith(PREFIX)) return null
+            val code = text.removePrefix(PREFIX).substringBefore(":")
+            val url = ServerApi.normalizeUrl(text.removePrefix("$PREFIX$code:")) ?: return null
+            return if (code.isEmpty()) null else LoginCode(url, code)
+        }
+    }
+}
+
 /** Die HTTP-Schnittstelle des Hamstern-Servers (server/API.md). */
 class ServerApi(private val baseUrl: String) {
     suspend fun register(body: RegisterBody): TokenAnswer = send("POST", "/auth/register", body, RegisterBody.serializer(), TokenAnswer.serializer())
     suspend fun login(body: LoginBody): TokenAnswer = send("POST", "/auth/login", body, LoginBody.serializer(), TokenAnswer.serializer())
+    suspend fun login(body: CodeBody): TokenAnswer = send("POST", "/auth/code", body, CodeBody.serializer(), TokenAnswer.serializer())
     suspend fun refresh(token: String): TokenAnswer = send("POST", "/auth/refresh", RefreshBody(token), RefreshBody.serializer(), TokenAnswer.serializer())
     suspend fun logout(token: String) { request("POST", "/auth/logout", null, json.encodeToString(RefreshBody(token))) }
     suspend fun revision(access: String): Long = read(request("GET", "/sync/revision", access), RevisionAnswer.serializer()).revision

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "app.hamstern"
-version = "0.3.0"
+version = "0.4.0"
 
 val ktorVersion = "3.6.3"
 val exposedVersion = "1.6.2"
@@ -43,6 +43,7 @@ dependencies {
     implementation("org.flywaydb:flyway-core:13.15.0")
     implementation("org.flywaydb:flyway-database-postgresql:13.15.0")
 
+    implementation("io.nayuki:qrcodegen:1.8.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("ch.qos.logback:logback-classic:1.6.10")
 

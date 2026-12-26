@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,9 +48,11 @@ import app.hamstern.R
 import app.hamstern.data.ServerAccount
 import app.hamstern.sync.Assistant
 import app.hamstern.sync.AssistantsAnswer
+import app.hamstern.sync.LoginCode
 import app.hamstern.sync.ServerApi
 import app.hamstern.sync.ServerException
 import app.hamstern.sync.ServerState
+import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
 import app.hamstern.ui.components.ConfirmDialog
 import app.hamstern.ui.components.HamsternTopBar
@@ -58,9 +61,11 @@ import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.SectionTitle
 import app.hamstern.ui.components.ToggleChip
+import app.hamstern.ui.scan.Scanner
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
+import zxingcpp.BarcodeReader
 
 private const val OFFLINE = "Der Server ist nicht erreichbar. Stimmt die Adresse, und hast du Internet?"
 
@@ -87,17 +92,14 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
-    fun connect() {
-        val url = ServerApi.normalizeUrl(address)
-        if (url == null) {
-            error = "Das ist keine Adresse, die Hamstern verwenden kann. Sie sieht zum Beispiel so aus: hamstern.example.org"
-            return
-        }
+    val scanned by ui.server.scanned.collectAsStateWithLifecycle()
+
+    fun attempt(login: suspend () -> Unit) {
         busy = true
         error = null
         ui.run {
             error = try {
-                if (isNew) ui.server.register(url, email, password, code) else ui.server.login(url, email, password)
+                login()
                 null
             } catch (e: ServerException) {
                 e.message
@@ -107,9 +109,19 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
             busy = false
         }
     }
+    fun connect() {
+        val url = ServerApi.normalizeUrl(address)
+        if (url == null) {
+            error = "Das ist keine Adresse, die Hamstern verwenden kann. Sie sieht zum Beispiel so aus: hamstern.example.org"
+            return
+        }
+        attempt { if (isNew) ui.server.register(url, email, password, code) else ui.server.login(url, email, password) }
+    }
 
     if (old != null) Text("Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.", style = MaterialTheme.typography.bodyLarge)
     else Hint("Mit deinem eigenen Hamstern-Server sind die Listen auf allen Handys gleich, auch unterwegs. Und du kannst Claude sagen, was du brauchst: Es steht dann hier.")
+    OutlinedButton({ error = null; ui.nav.navigate(Routes.SERVER_SCAN) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("QR-Code scannen") }
+    Hint("Am schnellsten geht es, wenn du am PC auf der Webseite deines Servers angemeldet bist: Dort zeigt „App verbinden“ den QR-Code.")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ToggleChip("Anmelden", !isNew, { isNew = false })
         ToggleChip("Neues Konto", isNew, { isNew = true })
@@ -141,6 +153,40 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
     MainButton(if (busy) "Verbinde …" else if (isNew) "Konto anlegen" else "Anmelden", ::connect, Modifier.fillMaxWidth(), enabled = ready)
     Hint("Gemeinsame Listen, Läden und Preise werden dabei auf den Server übertragen. Private Listen bleiben auf diesem Handy.")
     if (old != null) TextButton({ ui.run { ui.server.logout() } }) { Text("Server entfernen") }
+
+    // Ein fremder QR-Code könnte die Listen zu einem fremden Server schicken, deshalb die Rückfrage mit der Adresse.
+    scanned?.let { login ->
+        ConfirmDialog(
+            "Mit diesem Server verbinden?", "${login.url.removePrefix("https://")}\n\nGemeinsame Listen, Läden und Preise werden dorthin übertragen. Private Listen bleiben auf diesem Handy.",
+            "Verbinden", { ui.server.scanned.value = null },
+        ) {
+            ui.server.scanned.value = null
+            attempt { ui.server.login(login) }
+        }
+    }
+}
+
+@Composable
+fun ServerScanScreen(ui: Ui) {
+    var done by remember { mutableStateOf(false) }
+    var other by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        HamsternTopBar("QR-Code scannen", ui::back)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Scanner("Halte den QR-Code von der Webseite ins Bild", setOf(BarcodeReader.Format.QR_CODE), paused = done) { text ->
+                val login = LoginCode.parse(text)
+                if (done || text == other) return@Scanner
+                if (login == null) {
+                    other = text
+                    ui.message("Das ist kein QR-Code zum Anmelden. Du findest ihn auf der Webseite unter „App verbinden“.")
+                } else {
+                    done = true
+                    ui.server.scanned.value = login
+                    ui.back()
+                }
+            }
+        }
+    }
 }
 
 @Composable
