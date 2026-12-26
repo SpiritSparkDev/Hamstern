@@ -29,21 +29,21 @@ jobs:
       - name: Einrichtung durchspielen
         working-directory: deploy
         run: |
-          # Auf dem Runner ist 443 manchmal kurz belegt. Dann ließe setup.sh Caddy zu Recht weg.
-          for _ in $(seq 30); do
-            sudo ss -Hltnp "sport = :80 or sport = :443" | grep . || break
-            sleep 2
-          done
+          # Mit belegtem Port 80, wie neben Plesk oder nginx.
+          docker run -d --name belegt -p 80:80 caddy:2-alpine
           DOMAIN=localhost ./setup.sh
+          grep -q "^COMPOSE_FILE=.*proxy" .env
+          curl -fsS http://127.0.0.1:8090/health
+          docker compose down -v && docker rm -f belegt
+          # Mit Caddy. Manche Runner belegen 443 auf 127.0.0.2, deshalb hier nur auf 127.0.0.1 statt überall.
+          sed -i '/^COMPOSE_FILE=/d; /^LOCAL_PORT=/d' .env
+          printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > "$RUNNER_TEMP/ci.yml"
+          echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP/ci.yml" >> .env
+          ./setup.sh
           curl --retry 10 --retry-delay 2 --retry-all-errors -fsSk https://localhost/health
           ./backup.sh
           # Die Webseite kommt aus dem offenen Ordner, und der Server läuft nicht als root.
           echo "/* selbst geändert */" | sudo tee -a web/css/hamstern.css
           curl -fsSk https://localhost/css/hamstern.css | grep "selbst geändert"
           docker compose exec -T server sh -c 'grep "^Uid:.*10001" /proc/1/status'
-          docker compose down -v && rm .env
-          # Noch einmal mit belegtem Port 80, wie neben Plesk oder nginx.
-          docker run -d --name belegt -p 80:80 caddy:2-alpine
-          DOMAIN=localhost ./setup.sh
-          curl -fsS http://127.0.0.1:8090/health
-          docker compose down -v && docker rm -f belegt
+          docker compose down -v
