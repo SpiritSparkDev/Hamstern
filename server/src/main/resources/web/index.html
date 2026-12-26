@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex">
   <title>Hamstern</title>
@@ -27,35 +27,41 @@
   </form>
 </main>
 
-<div id="page" hidden>
-  <header class="top">
-    <img src="img/hamster.svg" alt="" width="40" height="40">
-    <h1>Hamstern</h1>
-    <span id="status" class="status" role="status"></span>
-    <button id="new-list" class="plain">Neue Liste</button>
-    <button id="connect" class="plain">App verbinden</button>
-    <button id="logout" class="plain">Abmelden</button>
-  </header>
+<div id="page" class="page" hidden>
+  <aside class="side">
+    <div class="brand">
+      <img src="img/hamster.svg" alt="" width="36" height="36">
+      <h1>Hamstern</h1>
+    </div>
+    <nav id="nav" class="nav" aria-label="Listen"></nav>
+    <div class="side-foot">
+      <button id="connect" class="nav-row"><svg class="icon" aria-hidden="true"><use href="img/icons.svg#qrcode"/></svg><span>App verbinden</span></button>
+      <button id="logout" class="nav-row" aria-label="Abmelden"><svg class="icon" aria-hidden="true"><use href="img/icons.svg#logout"/></svg><span>Abmelden</span></button>
+      <span id="status" class="status" role="status"></span>
+    </div>
+  </aside>
 
-  <nav id="tabs" class="tabs" aria-label="Listen"></nav>
-
-  <main class="board">
-    <section id="inbox" class="column inbox" data-view="inbox" aria-labelledby="inbox-title">
-      <header><h2 id="inbox-title">Noch zu verteilen</h2><span class="count" id="inbox-count"></span></header>
-      <div id="inbox-entry"></div>
-      <div class="inbox-tools">
-        <button id="as-last-time" class="soft" hidden></button>
-        <button id="pick-all" class="plain" hidden>Alle auswählen</button>
-      </div>
-      <ul id="inbox-items" class="items"></ul>
-      <p id="inbox-empty" class="empty">Schreib auf, was fehlt. Danach verteilst du es auf Läden und Listen.</p>
-      <div id="distribute" class="distribute" hidden>
-        <h3 id="distribute-title"></h3>
-        <div id="distribute-place"></div>
-        <button id="distribute-go" class="main"></button>
-      </div>
-    </section>
-    <div id="lists" class="lists"></div>
+  <main class="content">
+    <div id="overview" class="view">
+      <div id="inbox-entry" class="entry-bar"></div>
+      <section id="inbox-often" class="often" aria-label="Oft gekauft"></section>
+      <section id="inbox" class="panel inbox" aria-labelledby="inbox-title">
+        <header>
+          <h2 id="inbox-title">Noch zu verteilen</h2><span class="count" id="inbox-count"></span>
+          <button id="as-last-time" class="soft" hidden></button>
+          <button id="pick-all" class="plain" hidden></button>
+        </header>
+        <ul id="inbox-items" class="items"></ul>
+        <p id="inbox-empty" class="empty">Alles verteilt. Schreib oben auf, was fehlt, danach tippst du den Laden an.</p>
+        <div id="distribute" class="distribute" hidden>
+          <h3 id="distribute-title"></h3>
+          <div id="distribute-place"></div>
+          <button id="distribute-go" class="main"></button>
+        </div>
+      </section>
+      <div id="cards" class="cards"></div>
+    </div>
+    <div id="list" class="view single" hidden></div>
   </main>
 </div>
 

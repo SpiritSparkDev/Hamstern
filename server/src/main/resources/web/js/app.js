@@ -2,20 +2,23 @@
 import { connectDialog } from './connect.js';
 import { byId, h, icon, replaceContent, toast } from './dom.js';
 import { Book, isEmptyPlace, place } from './logic.js';
-import { badge, categoryTile, entryBox, itemDialog, nameDialog, paint, placePicker } from './parts.js';
+import { badge, categoryTile, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
 import { Session, Sync } from './sync.js';
 import { countItems, formatQuantity, splitEntries } from './text.js';
 
 const MAX_BOUGHT = 30;
+const MAX_ON_CARD = 6; // mehr zeigt erst die Liste selbst
+const MAX_QUICK_SHOPS = 6; // Läden zum direkten Antippen neben jedem Artikel
 
 let book;
 let sync;
 let picked = new Set(); // ausgewählte Artikel im Topf
 let target = place(); // wohin sie sollen
-let view = 'inbox'; // auf dem Handy ist immer nur eine Liste zu sehen
+let view = null; // was in der Mitte steht: null = Übersicht, sonst die Kennung einer Liste oder eines Ladens ohne Liste
 let drag = null; // { ids, from } solange gezogen wird
 let renderLater = false;
-let columns = new Map();
+let cards = new Map();
+let open = null; // die Liste, die gerade groß zu sehen ist: { key, render }
 const session = new Session(showLogin);
 
 // --- Anmelden -----------------------------------------------------------------------------------
@@ -86,10 +89,12 @@ function start() {
   book = new Book();
   picked = new Set();
   target = place();
-  view = 'inbox';
-  columns = new Map();
-  byId('lists').replaceChildren();
-  byId('inbox-entry').replaceChildren(entryBox(book, 'Was fehlt? Zum Beispiel: 2 l Milch, 6 Eier', (text) => addAll(book.inbox?.id, text)));
+  cards = new Map();
+  open = null;
+  view = location.hash.slice(1) || null;
+  byId('cards').replaceChildren();
+  byId('list').replaceChildren();
+  byId('inbox-entry').replaceChildren(entryBox(book, 'Was fehlt? Zum Beispiel 2 l Milch, 6 Eier', (text) => addAll(book.inbox?.id, text)));
   setStatus('loading');
   sync = new Sync(session, book, {
     onStatus: setStatus,
@@ -130,10 +135,14 @@ addEventListener('beforeunload', (event) => { if (book?.pending().size) event.pr
 
 // --- Eintragen ----------------------------------------------------------------------------------
 
-function addAll(listId, text, evenIfElsewhere = false) {
-  if (!listId) return toast('Einen Moment, die Listen laden noch.');
+/** `getList` legt die Liste eines Ladens erst an, wenn wirklich etwas daraufkommt. */
+function addAll(listId, text, getList) {
+  if (!listId && !getList) return toast('Einen Moment, die Listen laden noch.');
   const entries = splitEntries(text).slice(0, 200);
-  const results = change(() => entries.map((entry) => ({ entry, ...book.quickAdd(listId, entry, evenIfElsewhere) })));
+  const results = change(() => {
+    listId ??= getList().id;
+    return entries.map((entry) => ({ entry, ...book.quickAdd(listId, entry) }));
+  });
   const elsewhere = results.filter((r) => r.kind === 'elsewhere');
   const known = results.filter((r) => r.kind === 'exists' || r.kind === 'joined');
   if (elsewhere.length) {
@@ -154,9 +163,81 @@ function render() {
     renderLater = true;
     return;
   }
-  renderInbox();
-  renderLists();
-  renderTabs();
+  const current = resolve(view);
+  // Beim Start sind die Listen noch nicht da, dann bleibt die gewünschte Ansicht stehen.
+  if (view && !current && book.inbox) view = null;
+  renderNav(current);
+  byId('overview').hidden = !!current;
+  byId('list').hidden = !current;
+  document.title = current ? `${current.name} · Hamstern` : 'Hamstern';
+  if (current) {
+    if (open?.key !== current.key) {
+      open = newListView(current);
+      byId('list').replaceChildren(...open.children);
+    }
+    open.render(current);
+  } else {
+    open = null;
+    renderInbox();
+    renderCards();
+  }
+}
+
+/** Was hinter einer Kennung steckt. `list` fehlt, solange für einen Laden noch nichts notiert ist. */
+function resolve(id) {
+  const chain = book.chain(id) ?? book.chain(book.list(id)?.default_chain_id);
+  const list = book.chain(id) ? book.listForChain(id) : book.list(id);
+  if (list?.is_inbox || (!list && !chain)) return null;
+  // Bleibt gleich, wenn der Laden seine Liste bekommt, sonst verlöre das Eingabefeld den Fokus.
+  const key = chain && (!list || book.listForChain(chain.id)?.id === list.id) ? chain.id : list.id;
+  return { key, list, chain, name: list?.name ?? chain.name };
+}
+
+/** Wechselt die Ansicht. Steht in der Adresse, damit "Zurück" und Neuladen funktionieren. */
+function show(id) {
+  if ((id ?? '') === location.hash.slice(1)) return;
+  if (id) location.hash = id;
+  else history.pushState(null, '', location.pathname);
+  changeView();
+}
+
+function changeView() {
+  const next = location.hash.slice(1) || null;
+  if (!book || next === view) return;
+  view = next;
+  render();
+  scrollTo(0, 0);
+  document.querySelector('.nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+addEventListener('popstate', changeView);
+
+// "/" springt ins Eingabefeld, wie in vielen To-do-Listen.
+addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || !book || byId('dialog').open) return;
+  if (event.target.closest?.('input, select, textarea')) return;
+  event.preventDefault();
+  document.querySelector('.view:not([hidden]) .entry-bar input')?.focus();
+});
+
+function renderNav(current) {
+  const openCount = (list) => (list ? book.itemsFor(list).filter((item) => !item.checked).length : 0);
+  const row = (id, name, mark, count, props = {}) => h('button', {
+    type: 'button', class: `nav-row ${count ? '' : 'nothing'}`, 'aria-current': (current?.key ?? null) === id && 'page', 'data-key': id ?? 'overview', onclick: () => show(id), ...props,
+  }, mark, h('span', { class: 'nav-name' }, name), count > 0 && h('span', { class: 'count' }, String(count)));
+  const target = (button, name, getList) => { acceptDrop(button, name, getList); return button; };
+  const group = (name, rows, add) => h('div', { class: 'nav-group', role: 'group', 'aria-label': name }, h('h2', {}, name), rows, add);
+  const add = (label, key, onclick) => h('button', { type: 'button', class: 'nav-row add', 'data-key': key, onclick }, icon('plus'), h('span', {}, label));
+
+  const shops = book.chains.map((chain) => ({ chain, list: book.listForChain(chain.id) }));
+  const extra = book.shopLists.filter((list) => book.listForChain(list.default_chain_id).id !== list.id); // zweite Liste für dieselbe Kette
+  const shopRow = ({ chain, list }) => target(row(chain.id, list?.name ?? chain.name, sign(chain.name, chain), openCount(list)), chain.id, () => book.shopList(chain.id));
+  const listRow = (list) => target(row(list.id, list.name, sign(list.name, book.chain(list.default_chain_id)), openCount(list)), list.id, () => book.list(list.id));
+
+  replaceContent(byId('nav'), [
+    target(row(null, 'Übersicht', icon('home'), book.undistributed.length), 'inbox', () => book.inbox),
+    group('Läden', [...shops.map(shopRow), ...extra.map(listRow)], add('Laden hinzufügen', 'add-shop', () => nameDialog('Laden hinzufügen', '', 'Hinzufügen', (name) => { show(change(() => book.addShop(name)).default_chain_id); }))),
+    group('Listen für Anlässe', book.occasions.map(listRow), add('Neue Liste', 'add-list', () => nameDialog('Neue Liste', '', 'Anlegen', (name) => { show(change(() => book.newList(name)).id); }))),
+  ]);
 }
 
 function edit(item) {
@@ -165,14 +246,15 @@ function edit(item) {
     () => change(() => book.deleteItem(item.id), `${item.name} gelöscht`));
 }
 
-/** Eine Zeile. `list` ist die Liste, in der sie gerade steht. */
-function itemRow(item, list, control, extra) {
+/** Eine Zeile. `list` ist die Liste, in der sie gerade steht. `compact` lässt die Mengenknöpfe weg. */
+function itemRow(item, list, control, { extra, tail, compact } = {}) {
   const where = book.placeOf(item);
   const shops = book.chains.filter((chain) => where.chainIds.includes(chain.id));
   const others = shops.filter((chain) => chain.id !== list.default_chain_id);
   const occasion = where.occasionId && where.occasionId !== list.id ? book.list(where.occasionId).name : null;
   const wishers = item.requesters.map((who) => book.person(who.person_id)?.name).filter(Boolean);
-  const details = [formatQuantity(item.quantity, item.unit), item.note, wishers.length && `für ${wishers.join(', ')}`, occasion, extra].filter(Boolean).join(' · ');
+  const details = [item.note, wishers.length && `für ${wishers.join(', ')}`, occasion, extra].filter(Boolean).join(' · ');
+  const amount = formatQuantity(item.quantity, item.unit);
   return h('li', {
     class: `item ${item.checked ? 'done' : ''}`, draggable: !item.checked,
     ondragstart: (event) => startDrag(event, item, list), ondragend: endDrag,
@@ -181,28 +263,79 @@ function itemRow(item, list, control, extra) {
   h('button', { type: 'button', class: 'item-main', 'data-key': `edit ${item.id}`, onclick: () => edit(item) },
     categoryTile(book, item.category_id),
     h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, item.name), details && h('span', { class: 'item-details' }, details)),
-    h('span', { class: 'badges' }, item.only_at_chain ? shops.map((chain) => badge(chain, true)) : others.map((chain) => badge(chain)))),
-  /^https?:/i.test(item.url ?? '') && h('a', { class: 'round quiet', href: item.url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Link zu ${item.name}` }, icon('link')));
+    h('span', { class: 'badges' }, item.only_at_chain ? shops.map((chain) => badge(chain, true)) : others.map((chain) => badge(chain))),
+    (compact || item.checked) && amount && h('span', { class: 'amount' }, amount)),
+  !compact && !item.checked && stepper(item, (quantity) => change(() => book.setQuantity(item.id, quantity))),
+  /^https?:/i.test(item.url ?? '') && h('a', { class: 'round quiet', href: item.url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Link zu ${item.name}` }, icon('link')),
+  tail);
+}
+
+/** Zeile mit rundem Haken. Er füllt sich erst kurz, bevor die Zeile verschwindet, damit man sieht, was man getroffen hat. */
+function checkRow(item, list, options) {
+  const button = h('button', {
+    type: 'button', class: 'checkmark', role: 'checkbox', 'aria-checked': String(item.checked), 'aria-label': `${item.name} abhaken`, 'data-key': `check ${item.id}`,
+    onclick: () => {
+      const mine = book;
+      const { undo } = book.change(() => book.setChecked(item.id, !item.checked));
+      sync.run().catch(() => {});
+      if (item.checked || matchMedia('(prefers-reduced-motion: reduce)').matches) render();
+      else {
+        button.disabled = true;
+        button.setAttribute('aria-checked', 'true');
+        button.closest('.item').classList.add('leaving');
+        setTimeout(render, 280);
+      }
+      if (!item.checked) toast(`${item.name} eingekauft`, 'Rückgängig', () => { if (book === mine) { undo(); commit(); } });
+    },
+  }, icon('check'));
+  return itemRow(item, list, button, options);
+}
+
+/** Oft Gekauftes zum Antippen. Leer, solange es nichts vorzuschlagen gibt. */
+function renderOften(box, entries, onPick) {
+  box.hidden = entries.length === 0;
+  replaceContent(box, [h('h3', {}, 'Oft gekauft'), h('div', { class: 'chips' }, entries.map((entry) => h('button', {
+    type: 'button', class: 'chip often-chip', 'data-key': `often ${entry.name}`, onclick: () => onPick(entry.name),
+  }, categoryTile(book, entry.category_id), entry.name)))]);
+}
+
+// --- Übersicht: eintragen, verteilen, alle Listen im Blick ------------------------------------------
+
+/** Ein Tipp genügt für einen einzelnen Laden. Steht der Artikel schon mal irgendwo, ist das hervorgehoben. */
+function quickShops(item, last, shops) {
+  const send = (to) => { picked.delete(item.id); change(() => book.assign(item.id, to), `${item.name} auf ${book.describe(to)}`); };
+  const single = last && !last.occasionId && last.chainIds.length === 1 && shops.some((chain) => chain.id === last.chainIds[0]);
+  return h('div', { class: 'quick', role: 'group', 'aria-label': `${item.name} verteilen` },
+    last && !single && h('button', { type: 'button', class: 'chip mini last', 'data-key': `last ${item.id}`, title: 'Wie beim letzten Mal', onclick: () => send(last) }, book.describe(last)),
+    shops.map((chain) => {
+      const again = single && last.chainIds[0] === chain.id;
+      return paint(h('button', {
+        type: 'button', class: `chip mini shop ${again ? 'last' : ''}`, 'data-key': `to ${chain.id} ${item.id}`, title: again ? 'Wie beim letzten Mal' : null, onclick: () => send(place(null, [chain.id])),
+      }, chain.name), chain);
+    }));
 }
 
 function renderInbox() {
   const items = book.undistributed;
   picked = new Set(items.filter((item) => picked.has(item.id)).map((item) => item.id));
   const known = items.map((item) => ({ item, last: book.lastPlace(item.name) }));
+  // Bei vielen Läden nur die mit einer Liste, die übrigen gibt es über die Auswahl.
+  const shops = (book.chains.length > MAX_QUICK_SHOPS ? book.chains.filter((chain) => book.listForChain(chain.id)) : book.chains).slice(0, MAX_QUICK_SHOPS);
   byId('inbox-count').textContent = items.length || '';
   byId('inbox-empty').hidden = items.length > 0 || !book.inbox;
+  renderOften(byId('inbox-often'), book.often(), (name) => addAll(book.inbox?.id, name));
   replaceContent(byId('inbox-items'), known.map(({ item, last }) => {
     const box = h('input', {
       type: 'checkbox', class: 'pick', checked: picked.has(item.id), 'aria-label': `${item.name} auswählen`, 'data-key': `pick ${item.id}`,
       onchange: () => { if (box.checked) picked.add(item.id); else picked.delete(item.id); renderPicked(items); },
     });
-    return itemRow(item, book.inbox, box, last && `zuletzt ${book.describe(last)}`);
+    return itemRow(item, book.inbox, box, { tail: quickShops(item, last, shops) });
   }));
 
   const repeat = known.filter((row) => row.last);
   const again = byId('as-last-time');
-  again.hidden = repeat.length === 0;
-  again.textContent = `Wie beim letzten Mal verteilen (${repeat.length})`;
+  again.hidden = repeat.length < 2;
+  again.textContent = `Wie zuletzt verteilen (${repeat.length})`;
   again.onclick = () => change(() => repeat.forEach(({ item, last }) => book.assign(item.id, last)), `${countItems(repeat.length)} verteilt`);
   renderPicked(items);
 }
@@ -234,117 +367,110 @@ function renderPicked(items) {
   showTarget();
 }
 
-function renderLists() {
-  const lists = [...book.shopLists.toSorted((a, b) => a.name.localeCompare(b.name, 'de')), ...book.occasions];
-  const container = byId('lists');
-  for (const [id, column] of columns) {
-    if (id !== 'shops' && !lists.some((list) => list.id === id)) {
-      column.section.remove();
-      columns.delete(id);
-    }
-  }
+function renderCards() {
+  // Läden, in denen gerade nichts offen ist, stehen nur links.
+  const shops = book.shopLists.filter((list) => book.itemsFor(list).some((item) => !item.checked));
+  const lists = [...shops.toSorted((a, b) => a.name.localeCompare(b.name, 'de')), ...book.occasions];
+  const container = byId('cards');
+  for (const id of [...cards.keys()]) if (!lists.some((list) => list.id === id)) cards.delete(id);
   const sections = lists.map((list) => {
-    const column = columns.get(list.id) ?? newColumn(list);
-    columns.set(list.id, column);
-    column.render(list);
-    return column.section;
+    if (!cards.has(list.id)) cards.set(list.id, newCard(list));
+    const card = cards.get(list.id);
+    card.render(list);
+    return card.section;
   });
-  const shops = columns.get('shops') ?? newShops();
-  columns.set('shops', shops);
-  shops.render();
-  sections.push(shops.section);
   // Nur bei neuer Reihenfolge umhängen, sonst verlöre das Eingabefeld den Fokus.
-  if (sections.some((section, i) => container.children[i] !== section)) container.replaceChildren(...sections);
+  if (sections.length !== container.children.length || sections.some((section, i) => container.children[i] !== section)) container.replaceChildren(...sections);
 }
 
-function newColumn({ id }) {
-  const title = h('h2', { id: `title-${id}` });
-  const count = h('span', { class: 'count' });
+/** Eine Liste in klein. Ein Klick auf den Kopf öffnet sie. */
+function newCard({ id }) {
+  const head = h('button', { type: 'button', class: 'card-head', onclick: () => show(resolve(id).key) });
+  const preview = h('p', { class: 'preview' });
   const items = h('ul', { class: 'items' });
-  const empty = h('p', { class: 'empty' }, 'Nichts offen');
-  const bought = h('ul', { class: 'items' });
-  const summary = h('summary', {});
-  const details = h('details', { class: 'bought' }, summary, bought);
-  const section = h('section', { class: 'column', 'data-view': id, 'aria-labelledby': `title-${id}` },
-    h('header', {}, title, count, h('button', { type: 'button', class: 'round quiet', 'aria-label': 'Liste bearbeiten', onclick: () => editList(id) }, icon('pencil'))),
-    entryBox(book, 'Artikel eintragen', (text) => addAll(id, text)), items, empty, details);
-  acceptDrop(section, () => book.list(id));
-
-  const checkRow = (item, list) => itemRow(item, list, h('button', {
-    type: 'button', class: 'checkmark', role: 'checkbox', 'aria-checked': String(item.checked), 'aria-label': `${item.name} abhaken`, 'data-key': `check ${item.id}`,
-    onclick: () => change(() => book.setChecked(item.id, !item.checked)),
-  }, icon('check')));
+  const more = h('button', { type: 'button', class: 'plain', onclick: () => show(resolve(id).key) });
+  const foot = h('div', { class: 'card-foot' });
+  const closed = h('button', { type: 'button', class: 'plain add-here', onclick: () => {
+    const entry = entryBox(book, 'Artikel eintragen', (text) => addAll(id, text));
+    // Wieder zuklappen, wenn das Feld leer verlassen wird.
+    entry.addEventListener('focusout', (event) => { if (!entry.contains(event.relatedTarget) && !entry.querySelector('input').value) foot.replaceChildren(closed); });
+    foot.replaceChildren(entry);
+    entry.querySelector('input').focus();
+  } }, icon('plus'), 'Artikel');
+  foot.append(closed);
+  const section = h('section', { class: 'panel card' }, head, preview, items, more, foot);
+  acceptDrop(section, id, () => book.list(id));
 
   return {
     section,
     render(list) {
-      const all = book.itemsFor(list);
-      const open = book.inOrder(all.filter((item) => !item.checked));
-      const done = all.filter((item) => item.checked).sort((a, b) => Date.parse(b.checked_at) - Date.parse(a.checked_at));
+      const rest = book.inOrder(book.itemsFor(list).filter((item) => !item.checked));
       const chain = book.chain(list.default_chain_id);
-      title.textContent = list.name;
-      count.textContent = open.length || '';
-      section.classList.toggle('shop', !!chain);
-      if (chain) paint(section, chain);
-      empty.hidden = open.length > 0;
+      // Ein einzelner verborgener Artikel wäre so lang wie der Hinweis auf ihn.
+      const shown = rest.length > MAX_ON_CARD + 1 ? rest.slice(0, MAX_ON_CARD) : rest;
+      section.setAttribute('aria-label', list.name);
+      head.replaceChildren(sign(list.name, chain), h('h2', {}, list.name), h('span', { class: 'count' }, rest.length ? String(rest.length) : ''), icon('chevron-right'));
+      preview.textContent = rest.length ? rest.map((item) => item.name).join(', ') : 'Nichts offen';
+      preview.classList.toggle('nothing', rest.length === 0);
+      replaceContent(items, shown.map((item) => checkRow(item, list, { compact: true })));
+      more.hidden = shown.length === rest.length;
+      more.textContent = `${rest.length - shown.length} weitere anzeigen`;
+    },
+  };
+}
+
+// --- Eine Liste groß: zum Einkaufen, nach Bereichen im Laden --------------------------------------------
+
+function newListView({ key }) {
+  const now = () => resolve(key);
+  const mark = h('span', { class: 'mark' });
+  const title = h('h2', {});
+  const progress = h('p', { class: 'muted' });
+  const bar = h('progress', { class: 'bar', max: 1, 'aria-label': 'Eingekauft' });
+  const pencil = h('button', { type: 'button', class: 'round quiet', 'aria-label': 'Liste bearbeiten', onclick: () => editList(now().list.id) }, icon('pencil'));
+  const often = h('section', { class: 'often', 'aria-label': 'Oft gekauft' });
+  const add = (text) => { const { list, chain } = now(); addAll(list?.id, text, () => book.shopList(chain.id)); };
+  const groups = h('div', { class: 'groups' });
+  const empty = h('p', { class: 'empty' });
+  const bought = h('ul', { class: 'items' });
+  const summary = h('summary', {});
+  const details = h('details', { class: 'bought panel' }, summary, bought);
+
+  return {
+    key,
+    children: [
+      h('header', { class: 'list-head' }, mark, h('div', { class: 'list-title' }, title, progress), pencil),
+      bar, h('div', { class: 'entry-bar' }, entryBox(book, 'Artikel eintragen', add)), often, groups, empty, details,
+    ],
+    render({ list, chain, name }) {
+      const all = list ? book.itemsFor(list) : [];
+      const rest = all.filter((item) => !item.checked);
+      const done = all.filter((item) => item.checked).sort((a, b) => Date.parse(b.checked_at) - Date.parse(a.checked_at));
+      const inCart = book.justBought(done).length;
+      const total = rest.length + inCart;
+      if (chain) paint(bar, chain);
+      mark.replaceChildren(sign(name, chain));
+      title.textContent = name;
+      progress.textContent = inCart ? `${inCart} von ${total} eingekauft` : rest.length ? `${countItems(rest.length)} offen` : 'Nichts offen';
+      bar.hidden = inCart === 0;
+      bar.value = total ? inCart / total : 0;
+      pencil.hidden = !list;
+      empty.hidden = rest.length > 0;
+      empty.textContent = inCart ? 'Alles eingekauft.' : 'Hier steht noch nichts.';
+      renderOften(often, chain ? book.often(chain.id) : [], add);
+      replaceContent(groups, book.byArea(rest).map(({ area, items }) => h('section', { class: 'group' },
+        h('h3', {}, area?.name ?? 'Ohne Kategorie'), h('ul', { class: 'items panel' }, items.map((item) => checkRow(item, list))))));
       details.hidden = done.length === 0;
       summary.textContent = `Eingekauft (${done.length})`;
-      replaceContent(items, open.map((item) => checkRow(item, list)));
       replaceContent(bought, done.slice(0, MAX_BOUGHT).map((item) => checkRow(item, list)));
     },
   };
 }
 
-/** Läden, für die noch nichts notiert ist. Anklicken oder etwas daraufziehen legt ihre Liste an. */
-function newShops() {
-  const chips = h('div', { class: 'chips' });
-  const section = h('section', { class: 'column more-shops', 'data-view': 'shops', 'aria-label': 'Weitere Läden' }, h('header', {}, h('h2', {}, 'Weitere Läden')), chips);
-  return {
-    section,
-    render() {
-      const unused = book.chains.filter((chain) => !book.listForChain(chain.id));
-      replaceContent(chips, [
-        ...unused.map((chain) => {
-          const button = paint(h('button', { type: 'button', class: 'chip shop', 'data-key': chain.id, onclick: () => openShop(() => book.shopList(chain.id)) }, chain.name), chain);
-          acceptDrop(button, () => book.shopList(chain.id));
-          return button;
-        }),
-        h('button', { type: 'button', class: 'chip', 'data-key': 'other', onclick: () => nameDialog('Laden hinzufügen', '', 'Hinzufügen', (name) => { openShop(() => book.addShop(name)); }) }, 'Anderer Laden …'),
-      ]);
-    },
-  };
-}
-
-function openShop(action) {
-  show(change(action).id);
-}
-
 function editList(id) {
   const list = book.list(id);
   nameDialog('Liste bearbeiten', list.name, 'Speichern', (name) => { change(() => book.renameList(id, name)); },
-    [['Liste löschen', () => change(() => book.deleteList(id), `Liste ${list.name} gelöscht`)]]);
-}
-
-byId('new-list').addEventListener('click', () => nameDialog('Neue Liste', '', 'Anlegen', (name) => { show(change(() => book.newList(name)).id); }));
-
-// --- Schmale Bildschirme: eine Liste auf einmal ----------------------------------------------------
-
-function show(id) {
-  view = id;
-  renderTabs();
-  if (id !== 'inbox') document.querySelector(`[data-view="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-}
-
-function renderTabs() {
-  const sections = [...document.querySelectorAll('.column')];
-  if (!sections.some((section) => section.dataset.view === view)) view = 'inbox';
-  sections.forEach((section) => section.classList.toggle('current', section.dataset.view === view));
-  replaceContent(byId('tabs'), sections.map((section) => {
-    const id = section.dataset.view;
-    const title = id === 'inbox' ? 'Neu' : section.querySelector('h2').textContent;
-    const count = section.querySelector('.count')?.textContent;
-    return h('button', { type: 'button', 'aria-pressed': String(id === view), 'data-key': id, onclick: () => show(id) }, count ? `${title} (${count})` : title);
-  }));
+    [['Liste löschen', () => { show(null); change(() => book.deleteList(id), `Liste ${list.name} gelöscht`); }]]);
 }
 
 // --- Ziehen mit der Maus --------------------------------------------------------------------------
@@ -367,7 +493,8 @@ function endDrag() {
   }
 }
 
-function acceptDrop(element, getList) {
+/** `name` ist die Kennung des Ziels, damit ein Artikel nicht auf seine eigene Liste gezogen wird. */
+function acceptDrop(element, name, getList) {
   element.addEventListener('dragover', (event) => {
     if (!drag) return;
     event.preventDefault();
@@ -380,19 +507,19 @@ function acceptDrop(element, getList) {
     event.preventDefault();
     const { ids, from } = drag;
     endDrag();
-    if (element.dataset.view === (from.is_inbox ? 'inbox' : from.id)) return;
-    let name;
+    if (name === (from.is_inbox ? 'inbox' : from.id) || name === from.default_chain_id) return;
+    let title;
     const { undo } = book.change(() => {
       const list = getList();
-      name = list.name;
+      title = list.name;
       ids.forEach((id) => book.move(id, from, list));
     });
     const mine = book;
     commit();
-    toast(`${ids.length === 1 ? book.item(ids[0])?.name ?? 'Artikel' : countItems(ids.length)} auf ${name}`, 'Rückgängig', () => { if (book === mine) { undo(); commit(); } });
+    toast(`${ids.length === 1 ? book.item(ids[0])?.name ?? 'Artikel' : countItems(ids.length)} auf ${title}`, 'Rückgängig', () => { if (book === mine) { undo(); commit(); } });
   });
 }
-acceptDrop(byId('inbox'), () => book.inbox);
+acceptDrop(byId('inbox'), 'inbox', () => book.inbox);
 
 // ------------------------------------------------------------------------------------------------
 

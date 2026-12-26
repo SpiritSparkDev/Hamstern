@@ -75,6 +75,9 @@ android {
                 it.systemProperty("roborazzi.test.record", "true")
                 it.maxHeapSize = "3g"
                 it.maxParallelForks = 2
+                // Gegen einen echten Server zählt nur ein echter Lauf. Aus dem Build-Cache käme das Ergebnis eines anderen
+                // Serverstands, und hamstern-export.json würde fehlen.
+                if (providers.environmentVariable("HAMSTERN_TEST_SERVER").isPresent) it.outputs.upToDateWhen { false }
             }
         }
     }

@@ -226,6 +226,45 @@ export class Book {
     return last && this.describe(last) ? last : null;
   }
 
+  /**
+   * Was oft gekauft wurde und gerade auf keiner Liste steht, Häufigstes zuerst. Mit chainId nur, was zuletzt dort stand.
+   * Nur ein Vorschlag zum Antippen, den Rhythmus ("Wieder fällig?") rechnet die App aus.
+   */
+  often(chainId = null, limit = 8) {
+    const all = this.cached('often', () => {
+      const open = new Set(this.items.filter((item) => !item.checked).map((item) => normalize(item.name)));
+      const found = new Map();
+      for (const item of this.items) {
+        const key = normalize(item.name);
+        if (!item.checked || open.has(key)) continue;
+        const known = found.get(key);
+        const newer = !known || time(item.checked_at) >= known.last;
+        found.set(key, {
+          name: newer ? item.name : known.name, category_id: newer ? item.category_id : known.category_id,
+          times: (known?.times ?? 0) + 1, last: Math.max(known?.last ?? 0, time(item.checked_at)),
+        });
+      }
+      return [...found.values()].filter((entry) => entry.times > 1).sort((a, b) => b.times - a.times || b.last - a.last);
+    });
+    return all.filter((entry) => !chainId || this.lastPlace(entry.name)?.chainIds.includes(chainId)).slice(0, limit);
+  }
+
+  /** Offene Artikel nach Bereichen im Laden: [{ area, items }]. Ohne Kategorie kommt zuletzt, mit area = null. */
+  byArea(items) {
+    const groups = [];
+    for (const item of this.inOrder(items)) {
+      const area = this.area(item.category_id) ?? null;
+      if (groups.length === 0 || groups.at(-1).area?.id !== area?.id) groups.push({ area, items: [] });
+      groups.at(-1).items.push(item);
+    }
+    return groups;
+  }
+
+  /** In den letzten zwölf Stunden abgehakt, gehört also noch zu diesem Einkauf. */
+  justBought(items) {
+    return items.filter((item) => item.checked && this.now() - time(item.checked_at) < HALF_DAY);
+  }
+
   // --- Anfangen ---------------------------------------------------------------------------------
 
   /** Ohne Handy beginnen: Startkatalog, Haushalt und Topf anlegen. Kommt später eine App dazu, legt sie Doppeltes zusammen. */
@@ -372,6 +411,11 @@ export class Book {
       return;
     }
     this.put('item', { ...item, checked, checked_by: checked ? this.meId : null, checked_at: checked ? this.stamp() : null, checked_store_id: null, checked_chain_id: null });
+  }
+
+  setQuantity(id, quantity) {
+    const item = this.item(id);
+    if (item && item.quantity !== quantity) this.put('item', { ...item, quantity });
   }
 
   /** draft: name, quantity, unit, category_id, note, url, only_at_chain, requesters, place */

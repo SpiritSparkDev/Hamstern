@@ -67,6 +67,15 @@ export function formatQuantity(quantity, unit) {
   return `${formatNumber(quantity)} ${quantity > 1 ? PLURALS[unit] ?? unit : unit}`;
 }
 
+const STEPS = { g: 50, ml: 50, kg: 0.5, l: 0.5 };
+
+/** Die nächste Menge beim Antippen von + (1) oder − (-1). Keine Angabe zählt wie einmal, weniger als ein Schritt geht nicht. */
+export function stepQuantity(quantity, unit, direction) {
+  const step = STEPS[unit] ?? 1;
+  const next = Math.round(((quantity ?? (STEPS[unit] ? 0 : 1)) + direction * step) * 1000) / 1000;
+  return next >= step && next < 100000 ? next : quantity;
+}
+
 // Kommas in Zahlen ("1,5 l") trennen nicht.
 const SEPARATORS = /\s*(?:(?<!\d),|,(?!\d)|[;\n]|\s+und\s+(?=\d))\s*/i;
 
