@@ -84,16 +84,16 @@ fun withApp(registrationCode: String? = null, webDir: Path? = null, block: suspe
         block(client)
     }
 
-suspend fun HttpClient.newAccount(email: String = "test-${UUID.randomUUID()}@example.org"): TokenResponse =
+suspend fun HttpClient.newAccount(email: String = "test-${UUID.randomUUID()}@example.org", name: String = "Anna"): TokenResponse =
     post("/api/v1/auth/register") {
         contentType(ContentType.Application.Json)
-        setBody(RegisterRequest("Anna", email, TEST_PASSWORD))
+        setBody(RegisterRequest(name, email, TEST_PASSWORD))
     }.body()
 
 const val TEST_PASSWORD = "geheim-genug-123"
 
 /** Ein kleiner Bestand in dem Format, das die App schickt (Repository.exportShared). */
-class TestPhone {
+class TestPhone(private val name: String = "Anna") {
     val person = id()
     val household = id()
     val food = id()
@@ -106,7 +106,7 @@ class TestPhone {
     val party = id()
 
     val tables: MutableMap<String, List<JsonObject>> = mutableMapOf(
-        "person" to listOf(row("id" to person, "user_id" to null, "name" to "Anna", "color" to 1, "updated_at" to OLD, "deleted_at" to null)),
+        "person" to listOf(row("id" to person, "user_id" to null, "name" to name, "color" to 1, "updated_at" to OLD, "deleted_at" to null)),
         "household" to listOf(row("id" to household, "name" to "Zuhause", "created_by" to person, "updated_at" to OLD, "deleted_at" to null)),
         "household_member" to listOf(row("household_id" to household, "person_id" to person, "role" to "admin", "joined_at" to OLD)),
         "category" to listOf(category(food, null, 1, "Lebensmittel"), category(dairy, food, 2, "Molkerei")),
@@ -134,10 +134,11 @@ class TestPhone {
         ) + more).toList().toTypedArray(),
     )
 
-    fun export(tables: Map<String, List<JsonObject>> = this.tables): String = buildJsonObject {
+    fun export(tables: Map<String, List<JsonObject>> = this.tables, personal: Boolean = false): String = buildJsonObject {
         put("format", "hamstern-export")
         put("version", 1)
         put("me_id", person)
+        if (personal) put("personal", true)
         put("tables", JsonObject(tables.mapValues { JsonArray(it.value) }))
     }.toString()
 

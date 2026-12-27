@@ -8,6 +8,8 @@ data class RegisterRequest(
     val email: String,
     val password: String,
     val registrationCode: String? = null,
+    /** Aus einer Einladung in einen Haushalt. Ersetzt den Registrierungscode, tritt aber noch nicht bei. */
+    val inviteCode: String? = null,
 )
 
 @Serializable
@@ -23,6 +25,24 @@ data class LoginCodeResponse(val text: String, val qr: String, val expiresIn: Lo
 /** [state]: "open", "used" oder "none" (abgelaufen oder keiner angezeigt). */
 @Serializable
 data class LoginCodeStateResponse(val state: String)
+
+@Serializable
+data class HouseholdResponse(val members: List<MemberDto>)
+
+/** [me]: das eigene Konto. */
+@Serializable
+data class MemberDto(val name: String, val me: Boolean)
+
+/** [url] ist der Link zum Verschicken und steckt auch im QR-Code, [qr] ist er fertig gezeichnet als SVG. */
+@Serializable
+data class InviteResponse(val url: String, val qr: String, val expiresAt: String)
+
+@Serializable
+data class InviteCodeRequest(val code: String)
+
+/** [from] hat eingeladen, [members] gehören schon dazu. */
+@Serializable
+data class InvitePreviewResponse(val from: String, val members: List<String>)
 
 @Serializable
 data class RefreshRequest(val refreshToken: String)

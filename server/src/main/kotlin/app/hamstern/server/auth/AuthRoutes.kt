@@ -8,6 +8,7 @@ import app.hamstern.server.api.RegisterRequest
 import app.hamstern.server.api.TokenResponse
 import app.hamstern.server.api.badRequest
 import app.hamstern.server.api.unauthorized
+import app.hamstern.server.households.HouseholdService
 import app.hamstern.server.users.UserRepository
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.ratelimit.RateLimitName
@@ -46,12 +47,13 @@ fun Route.authRoutes(
     tokens: TokenService,
     codes: LoginCodes,
     registrationCode: String?,
+    households: HouseholdService,
 ) {
     route("/auth") {
         rateLimit(AUTH_RATE_LIMIT) {
             post("/register") {
                 val req = call.receive<RegisterRequest>()
-                if (registrationCode != null) {
+                if (registrationCode != null && (req.inviteCode == null || !households.isOpen(req.inviteCode))) {
                     val given = req.registrationCode.orEmpty().toByteArray()
                     if (!MessageDigest.isEqual(given, registrationCode.toByteArray())) {
                         throw ApiException(HttpStatusCode.Forbidden, "invalid_registration_code", "Registrierungscode ungültig")

@@ -147,9 +147,13 @@ export function openDialog(title, content, { save = 'Speichern', onSave, more = 
   dialog.showModal();
 }
 
-export function nameDialog(title, name, save, onSave, more) {
+/** Mit `option` ({ label, checked }) steht darunter ein Kästchen, onSave bekommt es als zweites. */
+export function nameDialog(title, name, save, onSave, more, option) {
   const input = h('input', { value: name, maxlength: '80', required: true, autocomplete: 'off' });
-  openDialog(title, h('label', {}, 'Name', input), { save, more, onSave: () => (input.value.trim() ? onSave(input.value.trim()) : false) });
+  const box = option && h('input', { type: 'checkbox', checked: option.checked });
+  openDialog(title, h('div', { class: 'connect' }, h('label', {}, 'Name', input), box && h('label', { class: 'check' }, box, option.label)), {
+    save, more, onSave: () => (input.value.trim() ? onSave(input.value.trim(), box?.checked) : false),
+  });
   input.select();
 }
 

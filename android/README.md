@@ -35,13 +35,14 @@ Mindestens Android 8.0.
 Zusatzfunktionen lassen sich unter Einstellungen > Funktionen einzeln oder gruppenweise abschalten (`data/Features.kt`).
 Abschalten blendet nur aus und gilt pro Gerät, Daten werden nicht gelöscht.
 
-Noch nicht gebaut: Abgleich im Hintergrund, Einladungen anderer Konten und zu einzelnen Listen.
+Noch nicht gebaut: Abgleich im Hintergrund, Einladungen zu einzelnen Listen.
 
 ## Abgleich mit dem Server
 
 `sync/ServerSync.kt` läuft, solange die App offen ist. Eigene Änderungen gehen nach etwa zwei Sekunden hinaus, fremde
 kommen nach höchstens zehn Sekunden an, auch Artikel, die ein KI-Assistent einträgt. Ausgetauscht wird derselbe Export
-wie im WLAN, private Listen bleiben auf dem Handy. Verbunden wird nur über HTTPS.
+wie im WLAN, dazu die eigenen privaten Listen (`Tables.forServer`), die dort nur das eigene Konto sieht. Verbunden wird nur
+über HTTPS. Unter „Gemeinsamer Haushalt“ teilen sich mehrere Konten die Listen, eingeladen wird per QR-Code oder Link.
 
 `ServerSyncTest` und `ServerFlowTest` sprechen mit einem echten Server und werden ohne ihn übersprungen:
 

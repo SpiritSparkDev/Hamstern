@@ -878,6 +878,10 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     suspend fun sharedFingerprint(): String = transfer.sharedFingerprint()
 
+    suspend fun exportForServer(): String = transfer.exportForServer(preferences.meId.value)
+
+    suspend fun serverFingerprint(): String = transfer.serverFingerprint()
+
     /** Übernimmt die Daten eines anderen Geräts. Gibt zurück, wem es gehört. */
     suspend fun mergeShared(text: String): Person? {
         val export = transfer.parse(text)

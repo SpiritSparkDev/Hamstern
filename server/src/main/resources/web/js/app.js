@@ -1,6 +1,7 @@
 // Die Seite: zeigt den Bestand, nimmt Klicks und Eingaben an und gibt sie an logic.js weiter.
 import { connectDialog } from './connect.js';
 import { byId, h, icon, replaceContent, toast } from './dom.js';
+import { householdDialog, joinDialog, pendingInvite } from './household.js';
 import { Book, isEmptyPlace, place } from './logic.js';
 import { badge, categoryTile, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
 import { Session, Sync } from './sync.js';
@@ -33,17 +34,22 @@ function showLogin() {
   byId('dialog').close();
   byId('page').hidden = true;
   byId('login').hidden = false;
+  if (pendingInvite()) setRegistering(true);
 }
 
 function setRegistering(on) {
   registering = on;
+  const invited = !!pendingInvite();
   loginForm.querySelectorAll('[data-register]').forEach((row) => { row.hidden = !on; });
+  // Die Einladung ersetzt den Registrierungscode.
+  if (invited) loginForm.querySelector('[data-code]').hidden = true;
   loginForm.elements.name.required = on;
   loginForm.elements.password.autocomplete = on ? 'new-password' : 'current-password';
   loginForm.elements.password.minLength = on ? 10 : -1;
   loginForm.querySelector('.main').textContent = on ? 'Konto anlegen' : 'Anmelden';
   byId('login-switch').textContent = on ? 'Ich habe schon ein Konto' : 'Neues Konto anlegen';
-  byId('login-hint').textContent = on ? 'Mit diesem Konto meldest du dich danach auch in der App an.' : 'Melde dich mit demselben Konto an wie in der App.';
+  if (invited) byId('login-hint').textContent = `Du bist in einen gemeinsamen Haushalt eingeladen. ${on ? 'Leg dir ein eigenes Konto an' : 'Melde dich an'}, dann geht es weiter.`;
+  else byId('login-hint').textContent = on ? 'Mit diesem Konto meldest du dich danach auch in der App an.' : 'Melde dich mit demselben Konto an wie in der App.';
   byId('login-error').textContent = '';
 }
 
@@ -56,10 +62,10 @@ loginForm.addEventListener('submit', async (event) => {
   byId('login-error').textContent = '';
   button.disabled = true;
   try {
-    if (registering) await session.register(name.value.trim(), email.value.trim(), password.value, code.value.trim());
+    if (registering) await session.register(name.value.trim(), email.value.trim(), password.value, code.value.trim(), pendingInvite());
     else await session.login(email.value.trim(), password.value);
     password.value = '';
-    start();
+    enter();
   } catch (error) {
     byId('login-error').textContent = error.message;
   } finally {
@@ -68,6 +74,8 @@ loginForm.addEventListener('submit', async (event) => {
 });
 
 byId('connect').addEventListener('click', () => connectDialog(session, () => toast('Dein Handy ist jetzt verbunden.')));
+
+byId('household').addEventListener('click', () => householdDialog(session, () => { start(); toast('Du hast den Haushalt verlassen.'); }));
 
 byId('logout').addEventListener('click', () => {
   if (book.pending().size && !confirm('Eine Änderung ist noch nicht gespeichert und ginge verloren. Trotzdem abmelden?')) return;
@@ -83,7 +91,17 @@ function setStatus(status) {
   byId('status').dataset.status = status;
 }
 
+/** Nach dem Anmelden. Eine Einladung kommt zuerst, damit kein eigener Haushalt entsteht, den man gleich wieder zusammenlegt. */
+function enter() {
+  const code = pendingInvite();
+  if (!code) return start();
+  sync?.stop();
+  byId('login').hidden = true;
+  joinDialog(session, code, (message) => { start(); if (message) toast(message); });
+}
+
 function start() {
+  sync?.stop();
   byId('login').hidden = true;
   byId('page').hidden = false;
   book = new Book();
@@ -227,6 +245,8 @@ function show(id) {
 }
 
 function changeView() {
+  // Einladungslink in einem Fenster, das schon offen ist.
+  if (book && location.hash.startsWith('#einladung=')) return enter();
   const next = location.hash.slice(1) || null;
   if (!book || next === view) return;
   view = next;
@@ -254,16 +274,26 @@ function renderNav(current) {
   const add = (label, key, onclick) => h('button', { type: 'button', class: 'nav-row add', 'data-key': key, onclick }, icon('plus'), h('span', {}, label));
 
   const shops = book.chains.map((chain) => ({ chain, list: book.listForChain(chain.id) }));
-  const extra = book.shopLists.filter((list) => book.listForChain(list.default_chain_id).id !== list.id); // zweite Liste für dieselbe Kette
+  const extra = book.shopLists.filter((list) => !book.isPrivate(list.id) && book.listForChain(list.default_chain_id).id !== list.id); // zweite Liste für dieselbe Kette
+  const personal = book.lists.filter((list) => book.isPrivate(list.id));
   const shopRow = ({ chain, list }) => target(row(chain.id, list?.name ?? chain.name, sign(chain.name, chain), openCount(list)), chain.id, () => book.shopList(chain.id));
   const listRow = (list) => target(row(list.id, list.name, sign(list.name, book.chain(list.default_chain_id)), openCount(list)), list.id, () => book.list(list.id));
 
   replaceContent(byId('nav'), [
     target(row(null, 'Übersicht', icon('home'), book.undistributed.length), 'inbox', () => book.inbox),
     group('Läden', [...shops.map(shopRow), ...extra.map(listRow)], add('Laden hinzufügen', 'add-shop', () => nameDialog('Laden hinzufügen', '', 'Hinzufügen', (name) => { show(change(() => book.addShop(name)).default_chain_id); }))),
-    group('Listen für Anlässe', book.occasions.map(listRow), add('Neue Liste', 'add-list', () => nameDialog('Neue Liste', '', 'Anlegen', (name) => { show(change(() => book.newList(name)).id); }))),
+    group('Listen für Anlässe', book.occasions.filter((list) => !book.isPrivate(list.id)).map(listRow), add('Neue Liste', 'add-list', () => newList(false))),
+    group('Nur für dich', personal.map(listRow), add('Neue private Liste', 'add-private', () => newList(true))),
   ]);
 }
+
+const PRIVATE = 'Privat, nur du siehst diese Liste';
+
+function newList(isPrivate) {
+  nameDialog('Neue Liste', '', 'Anlegen', (name, only) => { show(change(() => book.newList(name, null, false, only)).id); }, [], { label: PRIVATE, checked: isPrivate });
+}
+
+const privateMark = () => h('span', { class: 'private' }, icon('lock'), 'privat');
 
 function edit(item) {
   itemDialog(book, item,
@@ -434,7 +464,7 @@ function newCard({ id }) {
       // Ein einzelner verborgener Artikel wäre so lang wie der Hinweis auf ihn.
       const shown = rest.length > MAX_ON_CARD + 1 ? rest.slice(0, MAX_ON_CARD) : rest;
       section.setAttribute('aria-label', list.name);
-      head.replaceChildren(sign(list.name, chain), h('h2', {}, list.name), h('span', { class: 'count' }, rest.length ? String(rest.length) : ''), icon('chevron-right'));
+      head.replaceChildren(sign(list.name, chain), h('h2', {}, list.name), book.isPrivate(list.id) ? privateMark() : '', h('span', { class: 'count' }, rest.length ? String(rest.length) : ''), icon('chevron-right'));
       preview.textContent = rest.length ? rest.map((item) => item.name).join(', ') : 'Nichts offen';
       preview.classList.toggle('nothing', rest.length === 0);
       replaceContent(items, shown.map((item) => checkRow(item, list, { compact: true })));
@@ -489,6 +519,7 @@ function newListView({ key }) {
       mark.replaceChildren(sign(name, chain));
       title.textContent = name;
       progress.textContent = inCart ? `${inCart} von ${total} eingekauft` : rest.length ? `${countItems(rest.length)} offen` : 'Nichts offen';
+      if (list && book.isPrivate(list.id)) progress.append(' · ', privateMark());
       bar.hidden = inCart === 0;
       bar.value = total ? inCart / total : 0;
       pencil.hidden = !list;
@@ -568,8 +599,12 @@ function newAssortment(chainId) {
 
 function editList(id) {
   const list = book.list(id);
-  nameDialog('Liste bearbeiten', list.name, 'Speichern', (name) => { change(() => book.renameList(id, name)); },
-    [['Liste löschen', () => { show(null); change(() => book.deleteList(id), `Liste ${list.name} gelöscht`); }]]);
+  // Eine Liste, die jemand anderes angelegt hat, nimmt man ihm nicht einfach weg.
+  const mine = !list.owner_id || list.owner_id === book.meId;
+  nameDialog('Liste bearbeiten', list.name, 'Speichern', (name, only) => {
+    change(() => { if (name !== list.name) book.renameList(id, name); if (only !== undefined) book.setPrivate(id, only); });
+  }, [['Liste löschen', () => { show(null); change(() => book.deleteList(id), `Liste ${list.name} gelöscht`); }]],
+  mine && !list.default_chain_id ? { label: PRIVATE, checked: book.isPrivate(id) } : null);
 }
 
 // --- Ziehen mit der Maus --------------------------------------------------------------------------
@@ -622,5 +657,5 @@ acceptDrop(byId('inbox'), 'inbox', () => book.inbox);
 
 // ------------------------------------------------------------------------------------------------
 
-if (session.data) start();
+if (session.data) enter();
 else showLogin();

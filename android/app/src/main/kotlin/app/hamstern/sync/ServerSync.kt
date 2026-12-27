@@ -55,6 +55,9 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
     /** Gerade gescannter QR-Code. Angemeldet wird erst, wenn man die Adresse bestätigt hat. */
     val scanned = MutableStateFlow<LoginCode?>(null)
 
+    /** Gerade gescannte Einladung in einen Haushalt. Beigetreten wird erst nach dem Anmelden und einer Rückfrage. */
+    val invited = MutableStateFlow<InviteLink?>(null)
+
     fun start() {
         if (running?.isActive == true) return
         running = scope.launch {
@@ -69,7 +72,7 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
         running?.cancel()
         running = null
         if (wasRunning && account?.refreshToken != null && Feature.SERVER in repo.preferences.features.value) {
-            scope.launch { if (repo.sharedFingerprint() != settled) syncNow() }
+            scope.launch { if (repo.serverFingerprint() != settled) syncNow() }
         }
     }
 
@@ -81,7 +84,7 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
         var changed = true
         while (true) {
             val ok = try {
-                if ((changed && repo.sharedFingerprint() != settled) || authorized { api, access -> api.revision(access) } != revision) syncNow() else true.also { _state.value = ServerState.IDLE }
+                if ((changed && repo.serverFingerprint() != settled) || authorized { api, access -> api.revision(access) } != revision) syncNow() else true.also { _state.value = ServerState.IDLE }
             } catch (e: IOException) {
                 _state.value = ServerState.OFFLINE
                 false
@@ -100,11 +103,11 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
         try {
             // Der zweite Durchgang bestätigt, was der erste mitgebracht hat, etwa zwei zusammengelegte Haushalte.
             for (attempt in 1..3) {
-                val before = repo.sharedFingerprint()
-                val export = repo.exportShared()
+                val before = repo.serverFingerprint()
+                val export = repo.exportForServer()
                 val (merged, number) = authorized { api, access -> api.sync(access, export) }
                 repo.mergeShared(merged)
-                val after = repo.sharedFingerprint()
+                val after = repo.serverFingerprint()
                 revision = number
                 settled = after.takeIf { it == before }
                 if (settled != null) break
@@ -143,9 +146,9 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
     suspend fun login(scanned: LoginCode) = connect(scanned.url, ServerApi(scanned.url).login(CodeBody(scanned.code)))
 
     @Throws(IOException::class, ServerException::class)
-    suspend fun register(url: String, email: String, password: String, code: String) {
+    suspend fun register(url: String, email: String, password: String, code: String, inviteCode: String? = null) {
         val name = repo.data.value?.let { it.person(it.meId) }?.name ?: email.substringBefore('@')
-        connect(url, ServerApi(url).register(RegisterBody(name, email.trim(), password, code.trim().ifEmpty { null })))
+        connect(url, ServerApi(url).register(RegisterBody(name, email.trim(), password, code.trim().ifEmpty { null }, inviteCode)))
     }
 
     private fun connect(url: String, answer: TokenAnswer) {
@@ -167,6 +170,24 @@ class ServerSync(private val repo: Repository, private val scope: CoroutineScope
         } catch (e: ServerException) {
             Log.i(TAG, "Abmeldung abgelehnt: ${e.code}")
         }
+    }
+
+    // --- Haushalt -------------------------------------------------------------------------------
+
+    suspend fun household(): HouseholdAnswer = authorized { api, access -> api.household(access) }
+    suspend fun invite(): InviteAnswer = authorized { api, access -> api.invite(access) }
+    suspend fun checkInvite(code: String): InvitePreview = authorized { api, access -> api.checkInvite(access, code) }
+
+    /** Vorher muss der Server alles von hier kennen, denn er legt dabei Haushalte und Töpfe zusammen. */
+    suspend fun join(code: String) = move { api, access -> api.join(access, code) }
+    suspend fun leave() = move { api, access -> api.leave(access) }
+
+    private suspend fun move(block: suspend (ServerApi, String) -> Unit) {
+        if (!syncNow()) throw if (state.value == ServerState.OFFLINE) IOException("Server nicht erreichbar") else ServerException(0, "sync_failed", problem.orEmpty())
+        authorized(block)
+        settled = null
+        revision = -1
+        syncNow()
     }
 
     suspend fun assistants(): AssistantsAnswer = authorized { api, access -> api.assistants(access) }

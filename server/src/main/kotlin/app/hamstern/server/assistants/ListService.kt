@@ -6,6 +6,7 @@ import app.hamstern.server.db.query
 import app.hamstern.server.db.uuid
 import app.hamstern.server.db.uuidOrNull
 import app.hamstern.server.sync.LockedSpace
+import app.hamstern.server.sync.SQL_NOW
 import app.hamstern.server.sync.bumpRevision
 import app.hamstern.server.sync.lockSpace
 import java.math.BigDecimal
@@ -20,7 +21,7 @@ class ToolException(override val message: String) : RuntimeException(message)
 
 /**
  * Liest und ändert Listen für Assistenten. Verhält sich wie die Schnelleingabe der App (Repository.quickAdd): Was schon
- * offen auf einer Liste steht, kommt nicht noch einmal dazu. Private Listen gibt es auf dem Server nicht.
+ * offen auf einer Liste steht, kommt nicht noch einmal dazu. Private Listen bleiben für Assistenten unsichtbar.
  */
 class ListService(private val db: Db) {
     private class ListRow(val id: UUID, val name: String, val inbox: Boolean, val chainId: UUID?)
@@ -33,13 +34,13 @@ class ListService(private val db: Db) {
     private inner class State(val c: Connection, val space: LockedSpace) {
         val chains = c.query("SELECT id, name FROM chain WHERE space_id = ? AND deleted_at IS NULL ORDER BY name", space.id) { Chain(it.uuid("id"), it.getString("name")) }
         val lists = c.query(
-            "SELECT id, name, is_inbox, default_chain_id FROM shopping_list WHERE space_id = ? AND deleted_at IS NULL ORDER BY created_at, id", space.id,
+            "SELECT id, name, is_inbox, default_chain_id FROM shopping_list WHERE space_id = ? AND visibility = 'household' AND deleted_at IS NULL ORDER BY created_at, id", space.id,
         ) { ListRow(it.uuid("id"), it.getString("name"), it.getBoolean("is_inbox"), it.uuidOrNull("default_chain_id")) }.toMutableList()
         val inbox = lists.firstOrNull { it.inbox } ?: throw ToolException(NOT_SYNCED)
         val open = c.query(
             "SELECT i.id, i.name, i.list_id, i.quantity, i.unit, i.note, i.only_at_chain, " +
                 "ARRAY(SELECT chain_id FROM item_chain x WHERE x.space_id = i.space_id AND x.item_id = i.id) AS chains " +
-                "FROM item i JOIN shopping_list l ON l.space_id = i.space_id AND l.id = i.list_id AND l.deleted_at IS NULL " +
+                "FROM item i JOIN shopping_list l ON l.space_id = i.space_id AND l.id = i.list_id AND l.visibility = 'household' AND l.deleted_at IS NULL " +
                 "WHERE i.space_id = ? AND NOT i.checked AND i.deleted_at IS NULL ORDER BY i.created_at, i.id", space.id,
         ) {
             OpenItem(
@@ -83,8 +84,13 @@ class ListService(private val db: Db) {
         val space = lockSpace(userId)
         val state = State(this, space)
         val products = products(space.id)
+        val private = query("SELECT name FROM shopping_list WHERE space_id = ? AND owner_user_id = ? AND deleted_at IS NULL", space.id, userId) { normalize(it.getString("name")) }.toSet()
         val lines = items.map { item ->
             val target = item.list?.let { state.find(it) }
+            // Sonst stünde ein Geschenk plötzlich im gemeinsamen Topf.
+            if (target == null && item.list != null && normalize(item.list) in private) {
+                return@map "„${item.name}“ nicht eingetragen: „${item.list}“ ist eine private Liste, darauf haben Assistenten keinen Zugriff."
+            }
             val line = addOne(state, products, item, target ?: Target(state.inbox, null))
             if (item.list != null && target == null) "$line Eine Liste „${item.list}“ gibt es nicht. Vorhanden: ${names(state)}." else line
         }
@@ -210,8 +216,7 @@ class ListService(private val db: Db) {
     }
 
     private companion object {
-        /** Auf Millisekunden gekürzt, genauer speichert die App nicht. */
-        const val NOW = "date_trunc('milliseconds', now())"
+        const val NOW = SQL_NOW
         const val NOT_SYNCED =
             "Hamstern kennt noch keine Listen. Öffne die Hamstern-App, melde dich unter Einstellungen, „Eigener Server“ an und warte den ersten Abgleich ab."
     }

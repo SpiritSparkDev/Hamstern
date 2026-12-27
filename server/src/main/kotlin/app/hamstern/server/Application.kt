@@ -17,6 +17,8 @@ import app.hamstern.server.auth.TokenService
 import app.hamstern.server.auth.authRoutes
 import app.hamstern.server.auth.loginCodeRoutes
 import app.hamstern.server.db.Db
+import app.hamstern.server.households.HouseholdService
+import app.hamstern.server.households.householdRoutes
 import app.hamstern.server.sync.SyncService
 import app.hamstern.server.sync.syncRoutes
 import app.hamstern.server.users.AvatarStorage
@@ -49,7 +51,7 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
-const val API_VERSION = "0.6.0"
+const val API_VERSION = "0.8.0"
 
 /** Mit "webseite" als Argument legt das Programm nur die Dateien der Webseite in den Ordner WEB_DIR, siehe start.sh. */
 fun main(args: Array<String>) {
@@ -74,6 +76,7 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
     val avatars = AvatarStorage(config.dataDir)
     val passwords = PasswordCheck(users, hasher)
     val sync = SyncService(db)
+    val households = HouseholdService(db, sync)
     val grants = GrantService(db, config.refreshTokenTtl)
     val mcp = McpServer(ListService(db))
 
@@ -118,11 +121,12 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
         oauthRoutes(config.publicUrl, passwords, grants)
         mcpRoutes(config.publicUrl, grants, mcp)
         route("/api/v1") {
-            authRoutes(users, hasher, passwords, tokens, codes, config.registrationCode)
+            authRoutes(users, hasher, passwords, tokens, codes, config.registrationCode, households)
             authenticate("jwt") {
                 userRoutes(users, hasher, tokens, codes, avatars, grants, db)
                 loginCodeRoutes(config.publicUrl, users, codes)
                 syncRoutes(users, sync)
+                householdRoutes(config.publicUrl, users, households)
                 assistantRoutes(config.publicUrl, users, grants)
             }
         }

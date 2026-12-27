@@ -237,3 +237,30 @@ test('groups by area, and only recent purchases count for this trip', () => {
   clock += 13 * 3600 * 1000;
   assert.equal(book.justBought(book.itemsFor(rewe)).length, 0);
 });
+
+test('private lists stay apart from the shared shops', () => {
+  const list = book.newList('Geschenke', null, false, true);
+  assert.deepEqual([list.visibility, list.household_id], ['private', null]);
+  book.quickAdd(list.id, 'Ring');
+  // Eine eigene Kategorie würde ein Produkt anlegen, das alle im Haushalt sehen.
+  const [ring] = named('Ring');
+  const [category] = book.categories.filter((c) => c.level === 3);
+  book.updateItem(ring.id, { name: 'Ring', category_id: category.id, place: place(list.id) });
+  assert.equal(named('Ring')[0].category_id, category.id);
+  assert.equal([...book.rows.product.values()].some((product) => product.name === 'Ring'), false);
+
+  // Eine private Liste für einen Laden ersetzt nicht dessen gemeinsame.
+  const own = book.newList('Meins bei Rewe', chain('Rewe'), false, true);
+  assert.equal(book.listForChain(chain('Rewe')), null);
+  book.quickAdd(own.id, 'Milch');
+  const shop = book.shopList(chain('Rewe'));
+  assert.notEqual(shop.id, own.id);
+  assert.equal(book.quickAdd(shop.id, 'Milch').kind, 'added');
+  assert.deepEqual([on(own), on(book.list(shop.id))], [['Milch'], ['Milch']]);
+
+  book.setPrivate(list.id, false);
+  assert.deepEqual([book.list(list.id).visibility, book.list(list.id).household_id], ['household', book.householdId]);
+  book.setPrivate(book.inbox.id, true);
+  assert.equal(book.inbox.visibility, 'household');
+  assert.equal(book.export().personal, true);
+});
