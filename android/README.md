@@ -6,7 +6,8 @@ Mindestens Android 8.0.
 
 ## Was schon geht
 
-- Erst alles in einen gemeinsamen Topf eintippen, danach auf Läden und Listen verteilen
+- Alles in ein Feld eintippen: Es kommt gleich in alle Läden, die es laut Sortiment führen (`data/Assortments.kt`).
+  Unbekanntes landet in einem gemeinsamen Topf und wird von Hand verteilt
 - Eine Liste pro Laden im Tab „Läden“, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
 - Rund 1.900 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“

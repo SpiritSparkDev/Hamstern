@@ -22,6 +22,7 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
 - Gemeinsamer Haushalt: mehrere Konten teilen sich die Listen, Einladung per QR-Code oder Link
 - Private Listen gleichen sich nur mit dem eigenen Konto ab. Die anderen im Haushalt und Assistenten sehen sie nicht
 - Webseite für den PC unter der eigenen Domain: eintragen, mit einem Klick auf Läden und Listen verteilen, nach Abteilungen sortiert abhaken, mit demselben Konto wie die App
+- Neue Artikel ohne genannten Laden kommen von selbst in alle Läden, die sie laut Sortiment führen, egal ob über Webseite, App oder Assistent
 - Sortiment je Laden auf der Webseite: nach Abteilungen, durchsuchbar, ein Tipp setzt das Produkt auf die Liste. Die Namen stammen
   aus einer einmaligen Durchsicht der Händler-Webseiten (Dezember 2026), ohne Marken, Preise und Mengen
 - Anbindung für KI-Assistenten: „Setz Toast und Sahne auf die Einkaufsliste“ (MCP mit OAuth 2.1)

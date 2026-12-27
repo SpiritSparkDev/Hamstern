@@ -124,6 +124,10 @@ class ServerFlowTest {
 
         tapIcon("Zurück")
         tapIcon("Zurück")
+        // Ohne genannten Laden verteilt schon der Server.
+        waitFor("Alles verteilt")
+        rule.onAllNodesWithText("Läden").onFirst().performClick()
+        rule.onAllNodesWithText("Rewe").onFirst().performClick()
         for (name in listOf("Toast", "Schnittlauch", "Sahne", "Salami")) waitFor(name)
         shot("72-diktiert")
     }

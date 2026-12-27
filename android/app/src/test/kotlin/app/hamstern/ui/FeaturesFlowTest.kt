@@ -78,11 +78,26 @@ class FeaturesFlowTest {
     private fun scrollTo(text: String) = rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(text, substring = true))
     private fun type(label: String, text: String) = rule.onNode(hasText(label) and hasSetTextAction()).performTextInput(text)
 
-    private fun start() {
+    /** [byHand]: Neues wartet unter „Noch zu verteilen“, statt gleich in alle passenden Läden zu kommen. */
+    private fun start(byHand: Boolean = true) {
+        if (byHand) app.repository.preferences.setFeatures(listOf(Feature.AUTO_SHOPS), false)
         waitFor("Wie heißt du?")
         type("Wie heißt du?", "André")
         tap("Loslegen")
         waitFor("Tippe unten alles ein")
+    }
+
+    @Test fun `Neues steht gleich in allen passenden Läden`() {
+        start(byHand = false)
+        type("Was brauchst du?", "2 l Milch")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        waitFor("Milch steht jetzt auf Edeka, Globus, Lidl, Netto und Rewe")
+        waitFor("Alles verteilt")
+        shot("49-gleich-verteilt")
+        tap("Läden")
+        tap("Lidl")
+        waitFor("Milch")
+        waitFor("2 l")
     }
 
     @Test fun `eintippen, Vorlage, ausverkauft`() {
@@ -111,7 +126,7 @@ class FeaturesFlowTest {
         tap("Marmelade")
         shot("52-vorlage")
         tap("5 Artikel auf die Liste")
-        waitFor("Pfannkuchen steht unter")
+        waitFor("Die Zutaten für Pfannkuchen sind eingetragen")
         waitFor("15×")
 
         tap("Verteilen")
@@ -138,7 +153,7 @@ class FeaturesFlowTest {
     }
 
     @Test fun `Fälliges, Vergleich, Abrechnung und Schalter`() {
-        start()
+        start(byHand = false)
         val (lidl, rewe) = Catalog.chainId("Lidl") to Catalog.chainId("Rewe")
         val mia = runBlocking {
             val repo = app.repository

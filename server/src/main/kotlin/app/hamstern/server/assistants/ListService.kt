@@ -13,7 +13,7 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.util.UUID
 
-/** Ein Wunsch vom Assistenten. [list]: Name eines Ladens oder einer Liste, leer = noch zu verteilen. */
+/** Ein Wunsch vom Assistenten. [list]: Name eines Ladens oder einer Liste, leer = alle Läden, die ihn führen. */
 class NewItem(val name: String, val quantity: BigDecimal?, val unit: String?, val note: String?, val list: String?)
 
 /** Etwas, das der Assistent verstehen und dem Menschen weitergeben kann. */
@@ -21,7 +21,8 @@ class ToolException(override val message: String) : RuntimeException(message)
 
 /**
  * Liest und ändert Listen für Assistenten. Verhält sich wie die Schnelleingabe der App (Repository.quickAdd): Was schon
- * offen auf einer Liste steht, kommt nicht noch einmal dazu. Private Listen bleiben für Assistenten unsichtbar.
+ * offen auf einer Liste steht, kommt nicht noch einmal dazu, und Neues ohne Laden kommt in alle
+ * Läden, die es führen. Private Listen bleiben für Assistenten unsichtbar.
  */
 class ListService(private val db: Db) {
     private class ListRow(val id: UUID, val name: String, val inbox: Boolean, val chainId: UUID?)
@@ -58,10 +59,30 @@ class ListService(private val db: Db) {
             return if (list.chainId == null) listOf(list.name) + shops else shops.ifEmpty { listOf(list.name) }
         }
 
+        private val noted by lazy {
+            // Private Listen zählen nicht, sonst verriete die Verteilung, was andere im Haushalt dort notiert haben.
+            c.query(
+                "SELECT DISTINCT i.name, x.chain_id FROM item i JOIN item_chain x ON x.space_id = i.space_id AND x.item_id = i.id " +
+                    "JOIN shopping_list l ON l.space_id = i.space_id AND l.id = i.list_id AND l.visibility = 'household' WHERE i.space_id = ? AND i.deleted_at IS NULL", space.id,
+            ) {
+                normalize(it.getString("name")) to it.uuid("chain_id")
+            }.toSet()
+        }
+
+        /** Läden, die einen Artikel laut Sortiment führen oder für die er schon einmal notiert war. */
+        fun carriers(name: String): List<Chain> {
+            val key = normalize(name)
+            if (key.isEmpty()) return emptyList()
+            val known = START_ASSORTMENTS.carriers(name)
+            return chains.filter { it.id in known || (key to it.id) in noted }
+        }
+
+        fun shopList(chain: Chain) = lists.firstOrNull { it.chainId == chain.id } ?: createShopList(chain)
+
         fun find(name: String): Target? {
             val key = normalize(name)
             chains.firstOrNull { normalize(it.name) == key }?.let { chain ->
-                return Target(lists.firstOrNull { it.chainId == chain.id } ?: createShopList(chain), chain)
+                return Target(shopList(chain), chain)
             }
             val list = lists.firstOrNull { normalize(it.name) == key } ?: return null
             return Target(list, chains.firstOrNull { it.id == list.chainId })
@@ -143,13 +164,15 @@ class ListService(private val db: Db) {
         }
         val name = wish.name.replaceFirstChar { it.uppercase() }
         val product = products.guess(name)
-        val item = OpenItem(UUID.randomUUID(), name, target.list.id, wish.quantity, wish.unit, wish.note, mutableSetOf(), false)
+        val shops = if (wish.list == null) state.carriers(name) else listOfNotNull(chain)
+        val lists = shops.map { state.shopList(it) }
+        val item = OpenItem(UUID.randomUUID(), name, (if (wish.list == null) lists.firstOrNull() else null)?.id ?: target.list.id, wish.quantity, wish.unit, wish.note, mutableSetOf(), false)
         exec(
             "INSERT INTO item (space_id, id, list_id, product_id, name, quantity, unit, category_id, note, added_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $NOW, $NOW)",
             // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
             state.space.id, item.id, item.listId, product?.takeIf { it.stored && normalize(it.name) == key }?.id, name, wish.quantity, wish.unit, product?.categoryId, wish.note, state.space.personId,
         )
-        if (chain != null) addChain(state, item, chain)
+        shops.forEach { addChain(state, item, it) }
         state.open += item
         return "„${describe(item)}“ eingetragen auf ${place(state, item)}."
     }
@@ -195,6 +218,8 @@ class ListService(private val db: Db) {
                 0 -> "„$name“ steht ${if (list == null) "auf keiner Liste" else "nicht auf „$list“"}."
                 1 -> {
                     val item = hits.single()
+                    val chain = state.chains.firstOrNull { normalize(it.name) == listKey }
+                    if (chain != null && removeFromShop(state, item, chain)) return@map "„${item.name}“ entfernt von „${chain.name}“, steht weiter auf ${place(state, item)}."
                     val where = place(state, item)
                     exec("UPDATE item SET deleted_at = $NOW, updated_at = $NOW WHERE space_id = ? AND id = ?", space.id, item.id)
                     state.open -= item
@@ -207,7 +232,21 @@ class ListService(private val db: Db) {
         lines.joinToString("\n")
     }
 
-    private fun place(state: State, item: OpenItem) = state.places(item).joinToString(" und ") { "„$it“" }
+    /** Nimmt einen Artikel nur aus einem Laden. false, wenn er sonst nirgends steht. */
+    private fun Connection.removeFromShop(state: State, item: OpenItem, chain: Chain): Boolean {
+        val list = state.list(item.listId)
+        val rest = state.chains.filter { it.id in item.chainIds && it.id != chain.id }
+        if (list.chainId == chain.id || list.inbox) item.listId = state.shopList(rest.firstOrNull() ?: return false).id
+        item.chainIds -= chain.id
+        exec("DELETE FROM item_chain WHERE space_id = ? AND item_id = ? AND chain_id = ?", state.space.id, item.id, chain.id)
+        exec("UPDATE item SET list_id = ?, updated_at = $NOW WHERE space_id = ? AND id = ?", item.listId, state.space.id, item.id)
+        return true
+    }
+
+    private fun place(state: State, item: OpenItem): String {
+        val names = state.places(item).map { "„$it“" }
+        return if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " und " + names.last()
+    }
     private fun names(state: State) = (state.chains.map { it.name } + state.lists.filter { it.chainId == null }.map { it.name }).joinToString()
     private fun describe(item: OpenItem) = if (item.quantity == null) item.name else "${amount(item.quantity, item.unit)} ${item.name}"
     private fun amount(quantity: BigDecimal?, unit: String?): String {

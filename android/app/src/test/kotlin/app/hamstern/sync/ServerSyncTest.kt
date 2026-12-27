@@ -188,7 +188,10 @@ class ServerSyncTest {
         assertTrue(first.problem, first.syncNow())
         val a = andre.await { it.has("Brot") && it.persons.size == 2 }
         val b = mia.await { it.has("Milch") && it.inbox!!.id == a.inbox!!.id }
-        assertEquals(2, b.undistributed.size)
+        // Beide Artikel wurden gleich auf die Läden verteilt. Jeder Laden hat danach nur noch eine gemeinsame Liste.
+        assertEquals(listOf("Brot", "Milch"), b.openItems.map { it.item.name }.sorted())
+        assertTrue(b.undistributed.isEmpty() && b.openItems.all { it.chainIds.size > 1 })
+        assertEquals(b.shopLists.size, b.shopLists.distinctBy { it.defaultChainId }.size)
         assertFalse(b.has("Ring") || b.lists.any { it.name == "Geschenke" })
 
         // Das zweite Gerät desselben Kontos bekommt die private Liste.

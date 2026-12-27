@@ -179,7 +179,7 @@ class McpServer(private val lists: ListService) {
 
         const val INSTRUCTIONS =
             "Hamstern ist die gemeinsame Einkaufsliste des Haushalts. Nutze add_items, sobald jemand etwas auf die Einkaufsliste oder zu Hamstern setzen will. " +
-                "Nennt die Person keinen Laden, lass list weg und frag nicht nach: Der Artikel landet dann unter „Noch zu verteilen“, und sie teilt ihn später in der App zu."
+                "Nennt die Person keinen Laden, lass list weg und frag nicht nach: Der Artikel kommt dann in alle Läden, die ihn führen. Was Hamstern nicht kennt, landet unter „Noch zu verteilen“."
 
         val TOOLS: JsonElement = Json.parseToJsonElement(
             """
@@ -205,7 +205,7 @@ class McpServer(private val lists: ListService) {
                         "required": ["name"]
                       }
                     },
-                    "list": {"type": "string", "description": "Name eines Ladens (etwa Rewe) oder einer Liste für alle Artikel. Weglassen, wenn die Person keinen genannt hat"}
+                    "list": {"type": "string", "description": "Name eines Ladens (etwa Rewe) oder einer Liste für alle Artikel, wenn sie nur dorthin sollen. Weglassen, wenn die Person keinen genannt hat: Dann kommen sie in alle Läden, die sie führen"}
                   },
                   "required": ["items"]
                 },
@@ -226,7 +226,7 @@ class McpServer(private val lists: ListService) {
                   "type": "object",
                   "properties": {
                     "names": {"type": "array", "minItems": 1, "maxItems": $MAX_ITEMS, "items": {"type": "string"}, "description": "Namen der Artikel"},
-                    "list": {"type": "string", "description": "Laden oder Liste, falls derselbe Artikel mehrmals vorkommt"}
+                    "list": {"type": "string", "description": "Laden oder Liste, wenn der Artikel nur dort verschwinden soll. In anderen Läden bleibt er stehen"}
                   },
                   "required": ["names"]
                 },

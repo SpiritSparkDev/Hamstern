@@ -47,6 +47,7 @@ class AppData(
     val more: More,
     /** Eingeschaltete Zusatzfunktionen. */
     val features: Set<Feature>,
+    private val stock: Assortments,
 ) {
     operator fun contains(feature: Feature) = feature in features
 
@@ -69,6 +70,16 @@ class AppData(
     val lastPlace: Map<String, Place> by lazy {
         // items ist nach Anlage sortiert, der letzte Eintrag gewinnt.
         items.filter { it.item.listId != inbox?.id }.associate { normalize(it.item.name) to placeOf(it) }
+    }
+
+    private val noted: Map<String, Set<String>> by lazy { offersByChain.mapValues { (_, offers) -> offers.mapTo(mutableSetOf()) { normalize(it.name) } } }
+
+    /** Läden, die einen Artikel laut Sortiment führen oder bei denen er schon einmal stand. Bei Unbekanntem leer. */
+    fun carriers(name: String): Set<String> {
+        val key = normalize(name)
+        if (Feature.AUTO_SHOPS !in features || key.isEmpty()) return emptySet()
+        val known = stock.carriers(name)
+        return chains.map { it.id }.filterTo(linkedSetOf()) { it in known || key in noted[it].orEmpty() }
     }
 
     /** Listen, die zu einem Laden gehören. Alle anderen sind für Anlässe. */
@@ -234,7 +245,8 @@ data class PriceEntry(
 )
 
 sealed interface AddResult {
-    data class Added(val itemId: String, val name: String) : AddResult
+    /** [shops]: Läden, auf die der Artikel gleich verteilt wurde. */
+    data class Added(val itemId: String, val name: String, val shops: String = "") : AddResult
     data class AlreadyOnList(val itemId: String, val name: String) : AddResult
 
     /** Beim Eintippen in den Topf: steht schon offen auf einer anderen Liste. */
@@ -244,7 +256,12 @@ sealed interface AddResult {
     data class Joined(val name: String, val before: Placement) : AddResult
 }
 
-class Repository(private val db: HamsternDb, val preferences: Preferences, scope: CoroutineScope) {
+class Repository(
+    private val db: HamsternDb,
+    val preferences: Preferences,
+    scope: CoroutineScope,
+    private val stock: Assortments = Assortments.start,
+) {
     private val dao = db.dao()
     private val transferDao = db.transferDao()
     val transfer = Transfer(db)
@@ -281,6 +298,7 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
             prices = known.prices,
             more = more,
             features = known.features,
+            stock = stock,
         )
     }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -409,13 +427,16 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
 
     // --- Artikel --------------------------------------------------------------------------------
 
-    /** Schnelleingabe: "2x Hafermilch". Menge, Kategorie und Kette werden soweit möglich ergänzt. */
+    /**
+     * Schnelleingabe: "2x Hafermilch". Menge und Kategorie werden soweit möglich ergänzt, und im Topf kommt Neues gleich in
+     * alle Läden, die es führen. [evenIfElsewhere] trägt es auch dann ein, wenn es schon woanders steht.
+     */
     suspend fun quickAdd(listId: String, text: String, evenIfElsewhere: Boolean = false): AddResult? {
         val parsed = parseEntry(text)
         if (parsed.name.isBlank()) return null
-        if (!evenIfElsewhere) elsewhere(listId, parsed.name)?.let { return it }
+        if (!evenIfElsewhere) elsewhere(listId, parsed.name, parsed.quantity)?.let { return it }
         val guess = data.value?.products?.guess(parsed.name)
-        return add(listId, parsed.name.replaceFirstChar { it.uppercase() }, guess, parsed.quantity, parsed.unit)
+        return add(listId, parsed.name.replaceFirstChar { it.uppercase() }, guess, parsed.quantity, parsed.unit, evenIfElsewhere)
     }
 
     suspend fun addProduct(listId: String, product: Product, quantity: Double? = null, unit: String? = null): AddResult =
@@ -432,14 +453,19 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         id
     }
 
-    /** Nur beim Topf: Wer "Milch" eintippt, soll erfahren, dass sie schon auf der Rewe-Liste steht. */
-    fun elsewhere(listId: String, name: String): AddResult.OnOtherList? {
+    /**
+     * Nur beim Topf: Wer "Milch" eintippt, soll erfahren, dass sie schon auf der Rewe-Liste steht. Mit [quantity] ist bei
+     * einem Laden gemeint, wie viel es werden soll. Das erledigt [add].
+     */
+    fun elsewhere(listId: String, name: String, quantity: Double? = null): AddResult.OnOtherList? {
         val data = data.value ?: return null
         if (listId != data.inbox?.id) return null
         val key = normalize(name)
-        val row = data.openItems.firstOrNull { it.item.listId != listId && normalize(it.item.name) == key } ?: return null
+        val rows = data.openItems.filter { it.item.listId != listId && normalize(it.item.name) == key }
+        val row = rows.firstOrNull { data.occasionOf(it.item) == null } ?: rows.firstOrNull() ?: return null
         val list = data.lists.firstOrNull { it.id == row.item.listId } ?: return null
-        return AddResult.OnOtherList(row.item.name, list.name)
+        if (quantity != null && !list.isOccasion) return null
+        return AddResult.OnOtherList(row.item.name, data.describe(data.placeOf(row)).ifEmpty { list.name })
     }
 
     /** Ordnet Artikel einem Anlass und beliebig vielen Läden zu. Gibt zurück, wo sie vorher standen. */
@@ -472,12 +498,18 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         placements.forEach { p -> dao.item(p.itemId)?.let { place(it, p.listId, p.chainIds) } }
     }
 
-    private suspend fun add(listId: String, name: String, product: Product?, quantity: Double?, unit: String?): AddResult = db.withTransaction {
+    private suspend fun add(listId: String, name: String, product: Product?, quantity: Double?, unit: String?, evenIfElsewhere: Boolean = false): AddResult = db.withTransaction {
         val key = normalize(name)
-        val chainId = dao.list(listId)?.defaultChainId
-        // Dasselbe bei einem anderen Laden (Anlässe zählen nicht, dort soll es getrennt bleiben).
-        val elsewhere = if (chainId == null) emptyList() else dao.openItems().filter { it.listId != listId && normalize(it.name) == key && dao.list(it.listId)?.let { l -> l.deletedAt == null && l.defaultChainId != null } == true }
-        val existing = dao.itemsOf(listId).firstOrNull { !it.checked && normalize(it.name) == key } ?: elsewhere.firstOrNull { chainId in dao.chainsOf(it.id) }
+        val target = dao.list(listId)
+        val chainId = target?.defaultChainId
+        val inbox = target?.isInbox == true
+        // Dasselbe bei einem anderen Laden. Anlässe zählen nicht, dort soll es getrennt bleiben, und private Listen auch
+        // nicht: Was nur dort steht, sieht sonst niemand im Haushalt.
+        val elsewhere = if (target?.visibility == Visibility.PRIVATE || chainId == null && (!inbox || evenIfElsewhere)) emptyList() else dao.openItems().filter {
+            it.listId != listId && normalize(it.name) == key &&
+                dao.list(it.listId)?.let { l -> l.deletedAt == null && l.defaultChainId != null && l.visibility != Visibility.PRIVATE } == true
+        }
+        val existing = dao.itemsOf(listId).firstOrNull { !it.checked && normalize(it.name) == key } ?: elsewhere.firstOrNull { inbox || chainId in dao.chainsOf(it.id) }
         if (existing != null) {
             if (quantity != null) dao.put(existing.copy(quantity = quantity, unit = unit, updatedAt = now()))
             return@withTransaction AddResult.AlreadyOnList(existing.id, existing.name)
@@ -502,7 +534,9 @@ class Repository(private val db: HamsternDb, val preferences: Preferences, scope
         )
         dao.put(item)
         dao.list(listId)?.defaultChainId?.let { dao.insertItemChains(listOf(ItemChain(item.id, it))) }
-        AddResult.Added(item.id, name)
+        val shops = Place(chainIds = if (inbox) data.value?.carriers(name).orEmpty() else emptySet())
+        if (!shops.isEmpty) assign(item, shops)
+        AddResult.Added(item.id, name, data.value?.describe(shops).orEmpty())
     }
 
     suspend fun updateItem(id: String, draft: ItemDraft) = db.withTransaction {

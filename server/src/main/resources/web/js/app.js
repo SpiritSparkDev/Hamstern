@@ -120,6 +120,7 @@ function start() {
     book.useCatalog(catalog);
     if (sync.revision != null) update();
   }).catch(() => {});
+  load('sortiment.json').then((data) => { if (book === mine) book.useAssortment(data); }).catch(() => {});
   sync = new Sync(session, book, {
     onStatus: setStatus,
     onRejected: (error) => toast(`Nicht gespeichert: ${error.message}`),
@@ -182,10 +183,13 @@ addEventListener('beforeunload', (event) => { if (book?.pending().size) event.pr
 function addAll(listId, text, getList) {
   if (!listId && !getList) return toast('Einen Moment, die Listen laden noch.');
   const entries = splitEntries(text).slice(0, 200);
-  const results = change(() => {
+  const mine = book;
+  const { result: results, undo } = book.change(() => {
     listId ??= getList().id;
     return entries.map((entry) => ({ entry, ...book.quickAdd(listId, entry) }));
   });
+  commit();
+  const distributed = results.filter((r) => r.kind === 'added' && r.shops);
   const elsewhere = results.filter((r) => r.kind === 'elsewhere');
   const known = results.filter((r) => r.kind === 'exists' || r.kind === 'joined');
   if (elsewhere.length) {
@@ -195,6 +199,11 @@ function addAll(listId, text, getList) {
     toast(`${known[0].name} gilt jetzt für ${book.describe(book.placeOf(book.item(known[0].id)))}`);
   } else if (known.length) {
     toast(known.length === 1 ? `${known[0].name} steht schon auf der Liste` : `${countItems(known.length)} standen schon auf der Liste`);
+  } else if (results.length === 1 && results[0].kind === 'added' && book.isInbox(listId) && !distributed.length) {
+    toast(`${results[0].name} kennt Hamstern noch nicht. Tippe an, wo es das gibt.`);
+  } else if (distributed.length) {
+    const message = distributed.length === 1 ? `${distributed[0].name} steht jetzt auf ${distributed[0].shops}` : `${countItems(distributed.length)} auf die passenden Läden verteilt`;
+    toast(message, 'Rückgängig', () => { if (book === mine) { undo(); commit(); } });
   }
 }
 

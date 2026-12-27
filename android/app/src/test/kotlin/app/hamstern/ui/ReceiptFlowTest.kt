@@ -22,6 +22,7 @@ import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.hamstern.HamsternApp
 import app.hamstern.MainActivity
+import app.hamstern.data.Feature
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -76,6 +77,7 @@ class ReceiptFlowTest {
     }
 
     private fun start() {
+        app.repository.preferences.setFeatures(listOf(Feature.AUTO_SHOPS), false)
         waitFor("Wie heißt du?")
         type("Wie heißt du?", "André")
         tap("Loslegen")

@@ -24,4 +24,14 @@ class WebCatalogTest {
         if (System.getenv("WRITE_WEB_CATALOG") != null) file.writeText(text)
         assertEquals("Der Katalog hat sich geändert, siehe Kommentar oben", file.readText(), text)
     }
+
+    @Test
+    fun `assortments match the website and the catalog`() {
+        val text = File("src/main/resources/sortiment.json").readText()
+        assertEquals("Die Datei ist eine Kopie, bitte beide ändern", File("../../server/src/main/resources/web/sortiment.json").readText(), text)
+        assertEquals(Catalog.chains.map { it.first.id }.toSet(), Assortments.start.byChain.keys)
+        assertEquals(5, Assortments.start.carriers("Klopapier").size)
+        assertEquals(5, Assortments.start.carriers("Tomate").size)
+        assertEquals(emptySet<String>(), Assortments.start.carriers("Omas Kompott"))
+    }
 }

@@ -145,6 +145,22 @@ class HouseholdTest {
     }
 
     @Test
+    fun `personal lists do not influence where assistants put things`() = withApp { client ->
+        val secret = id()
+        val milk = id()
+        val ring = id()
+        bens.tables["shopping_list"] = bens.tables.getValue("shopping_list") + bens.list(secret, "Bens Lidl", chain = bens.lidl, visibility = "private")
+        bens.tables["item"] = listOf(bens.item(milk, secret, "Bens Milch"), bens.item(ring, secret, "Ring"))
+        bens.tables["item_chain"] = listOf(milk, ring).map { row("item_id" to it, "chain_id" to bens.lidl) }
+        val (anna, ben) = client.together()
+        assertTrue("Ring" in client.seen(ben).names("item"))
+        val service = ListService(TestDatabase.db)
+        val answer = service.add(UUID.fromString(anna.user.id), listOf(NewItem("Ring", null, null, null, null), NewItem("Bens Milch", null, null, null, null)))
+        // Weder "steht schon auf" noch der Laden, den nur Ben privat notiert hat.
+        assertEquals(List(2) { true }, answer.lines().map { it.endsWith("eingetragen auf „Noch zu verteilen“.") }, answer)
+    }
+
+    @Test
     fun `making a shared list private takes it away from the others and back`() = withApp { client ->
         val party = annas.party
         val cake = id()

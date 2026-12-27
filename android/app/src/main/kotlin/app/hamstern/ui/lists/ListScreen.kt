@@ -178,7 +178,8 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
             is AddResult.AlreadyOnList -> ui.message("${result.name} steht schon auf der Liste")
             is AddResult.OnOtherList -> ui.message("${result.name} steht schon auf „${result.listName}“", "Trotzdem") { quickAdd(listId, entry, evenIfElsewhere = true) }
             is AddResult.Joined -> ui.message("${result.name} steht schon bei einem anderen Laden und gilt jetzt für beide", "Rückgängig") { undoAssign(listOf(result.before)) }
-            else -> Unit
+            is AddResult.Added -> if (result.shops.isNotEmpty()) ui.message("${result.name} steht jetzt auf ${result.shops}", "Rückgängig") { setItemDeleted(result.itemId, true) }
+            null -> Unit
         }
     }
     fun submit() {
@@ -200,7 +201,7 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
             return
         }
         field = TextFieldValue()
-        ui.run { report(elsewhere(listId, product.name) ?: addProduct(listId, product, parsed.quantity, parsed.unit), entry) }
+        ui.run { report(elsewhere(listId, product.name, parsed.quantity) ?: addProduct(listId, product, parsed.quantity, parsed.unit), entry) }
     }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {

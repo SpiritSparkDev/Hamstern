@@ -152,7 +152,7 @@ fun AttachBarcodeScreen(ui: Ui, data: AppData, itemId: String) {
 
 private fun Ui.report(result: AddResult) = message(
     when (result) {
-        is AddResult.Added -> "${result.name} ist auf der Liste"
+        is AddResult.Added -> if (result.shops.isEmpty()) "${result.name} ist auf der Liste" else "${result.name} steht jetzt auf ${result.shops}"
         is AddResult.AlreadyOnList -> "${result.name} steht schon auf der Liste"
         is AddResult.Joined -> "${result.name} gilt jetzt auch für diesen Laden"
         is AddResult.OnOtherList -> "${result.name} steht schon auf „${result.listName}“"
