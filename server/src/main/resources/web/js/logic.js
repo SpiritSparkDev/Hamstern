@@ -1,6 +1,6 @@
 // Die Regeln von Hamstern: eintragen, verteilen, abhaken, ändern. Kennt weder die Oberfläche noch das Netz.
 // Entspricht data/Repository.kt in der App. Wer hier etwas ändert, sollte prüfen, ob die App dasselbe tut.
-import { ProductIndex, capitalize, joinNames, normalize, parseEntry } from './text.js';
+import { ProductIndex, capitalize, joinNames, normalize, otherNames, parseEntry } from './text.js';
 
 const SHOP_COLORS = ['#7A4FBF', '#D9622B', '#1F8A8A', '#B83280', '#5B6B2F', '#3D5A80'];
 const HALF_DAY = 12 * 60 * 60 * 1000;
@@ -40,6 +40,8 @@ export class Book {
     this.touched = null;
     this.version = 0;
     this.catalog = null;
+    this.stock = new Map();
+    this.aliases = new Map();
   }
 
   // --- Laden und Übertragen ---------------------------------------------------------------------
@@ -111,7 +113,13 @@ export class Book {
     try {
       const result = action();
       const touched = [...this.touched.values()];
-      const undo = () => touched.forEach(({ table, old, row }) => this.put(table, old ?? { ...this.rows[table].get(row.id), deleted_at: this.stamp() }));
+      const revert = ({ table, old, row }) => this.put(table, old ?? { ...this.rows[table].get(row.id), deleted_at: this.stamp() });
+      const isNewList = ({ table, old }) => table === 'shopping_list' && !old;
+      const undo = () => {
+        touched.filter((entry) => !isNewList(entry)).forEach(revert);
+        // Steht inzwischen anderes auf der neuen Liste, bleibt sie, sonst verschwände es mit ihr.
+        touched.filter((entry) => isNewList(entry) && this.list(entry.row.id) && this.itemsFor(this.list(entry.row.id)).length === 0).forEach(revert);
+      };
       return { result, undo };
     } finally {
       this.touched = null;
@@ -217,6 +225,26 @@ export class Book {
     return shops ? `${occasion} (${shops})` : occasion;
   }
 
+  /**
+   * Welche Läden einen Artikel führen: laut Sortiment, angenommenes eingeschlossen, oder weil er dort schon einmal stand.
+   * Bei Unbekanntem leer.
+   */
+  carriers(name) {
+    const key = normalize(name);
+    const noted = this.cached('noted', () => {
+      const found = new Map();
+      for (const item of this.items) {
+        const known = found.get(normalize(item.name)) ?? new Set();
+        this.placeOf(item).chainIds.forEach((chainId) => known.add(chainId));
+        found.set(normalize(item.name), known);
+      }
+      return found;
+    });
+    if (!key) return [];
+    const names = [...this.stock.values()].some((stock) => stock.has(key)) ? [key] : otherNames(key, this.aliases);
+    return this.chains.map((chain) => chain.id).filter((id) => names.some((other) => this.stock.get(id)?.has(other)) || noted.get(key)?.has(id));
+  }
+
   /** Wo ein Artikel dieses Namens zuletzt stand, oder null. */
   lastPlace(name) {
     const places = this.cached('lastPlace', () => {
@@ -319,6 +347,12 @@ export class Book {
     this.version++;
   }
 
+  /** Was die Läden führen, der Inhalt von sortiment.json. Danach verteilen sich neue Artikel von selbst. */
+  useAssortment({ chains, aliases }) {
+    this.aliases = new Map(Object.entries(aliases ?? {}).map(([name, names]) => [normalize(name), names.map(normalize)]));
+    this.stock = new Map(chains.map((shop) => [shop.chain_id, new Set([...shop.found, ...shop.assumed].map(normalize))]));
+  }
+
   /**
    * Bringt neue Kategorien des Startkatalogs in einen vorhandenen Bestand, einmal nach dem Anmelden. Gelöschtes bleibt
    * gelöscht. Antwort: Kam etwas dazu?
@@ -405,7 +439,8 @@ export class Book {
 
   /**
    * Schnelleingabe: "2x Hafermilch". Menge und Kategorie werden soweit möglich ergänzt.
-   * Antwort: { kind: 'added' | 'exists' | 'joined' | 'elsewhere', name, listName? } oder null bei leerem Text.
+   * Im Topf kommt Neues gleich in alle Läden, die es führen. `evenIfElsewhere` trägt es auch dann ein, wenn es schon woanders steht.
+   * Antwort: { kind: 'added' | 'exists' | 'joined' | 'elsewhere', name, listName?, shops? } oder null bei leerem Text.
    */
   quickAdd(listId, text, evenIfElsewhere = false) {
     const parsed = parseEntry(text);
@@ -413,19 +448,23 @@ export class Book {
     if (!evenIfElsewhere && this.isInbox(listId)) {
       // Wer "Milch" eintippt, soll erfahren, dass sie schon auf der Rewe-Liste steht.
       const key = normalize(parsed.name);
-      const other = this.items.find((item) => !item.checked && !this.isInbox(item.list_id) && normalize(item.name) === key);
-      if (other) return { kind: 'elsewhere', name: other.name, listName: this.describe(this.placeOf(other)) || this.list(other.list_id).name };
+      const others = this.items.filter((item) => !item.checked && !this.isInbox(item.list_id) && normalize(item.name) === key);
+      const other = others.find((item) => !this.isOccasion(item.list_id)) ?? others[0];
+      // Mit Menge ist bei einem Laden gemeint, wie viel es werden soll. Das erledigt add.
+      if (other && (parsed.quantity == null || this.isOccasion(other.list_id))) return { kind: 'elsewhere', name: other.name, listName: this.describe(this.placeOf(other)) || this.list(other.list_id).name };
     }
-    return this.add(listId, capitalize(parsed.name).slice(0, 120), parsed.quantity, parsed.unit);
+    return this.add(listId, capitalize(parsed.name).slice(0, 120), parsed.quantity, parsed.unit, evenIfElsewhere);
   }
 
-  add(listId, name, quantity = null, unit = null) {
+  add(listId, name, quantity = null, unit = null, evenIfElsewhere = false) {
     const key = normalize(name);
     const chainId = this.list(listId).default_chain_id;
     const same = this.items.filter((item) => !item.checked && normalize(item.name) === key);
     // Dasselbe bei einem anderen Laden. Anlässe zählen nicht, dort soll es getrennt bleiben.
     const elsewhere = chainId ? same.filter((item) => item.list_id !== listId && this.list(item.list_id).default_chain_id) : [];
-    const existing = same.find((item) => item.list_id === listId) ?? elsewhere.find((item) => item.chain_ids.includes(chainId));
+    const inbox = this.isInbox(listId);
+    const distributed = inbox && !evenIfElsewhere ? same.find((item) => this.list(item.list_id).default_chain_id) : null;
+    const existing = same.find((item) => item.list_id === listId) ?? distributed ?? elsewhere.find((item) => item.chain_ids.includes(chainId));
     if (existing) {
       if (quantity != null) this.put('item', { ...existing, quantity, unit });
       return { kind: 'exists', id: existing.id, name: existing.name };
@@ -436,6 +475,7 @@ export class Book {
       this.assign(item.id, place(null, [...item.chain_ids, chainId]));
       return { kind: 'joined', id: item.id, name: item.name };
     }
+    const shops = inbox ? this.carriers(name) : [];
     const product = this.products.guess(name);
     // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
     const known = product && normalize(product.name) === key ? this.keep(product) : null;
@@ -445,7 +485,8 @@ export class Book {
       only_at_chain: false, added_by: this.meId, checked: false, checked_by: null, checked_at: null, checked_store_id: null, checked_chain_id: null,
       created_at: this.stamp(), deleted_at: null, chain_ids: chainId ? [chainId] : [], requesters: [],
     });
-    return { kind: 'added', id: item.id, name };
+    if (shops.length) this.assign(item.id, place(null, shops));
+    return { kind: 'added', id: item.id, name, shops: this.describe(place(null, shops)) };
   }
 
   /** Ordnet einen Artikel einem Anlass und beliebig vielen Läden zu. */

@@ -12,7 +12,7 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `js/connect.js` | QR-Code, mit dem sich die App anmeldet |
 | `js/sync.js` | Anmeldung und Abgleich mit dem Server |
 | `catalog.json` | Startkatalog: Kategorien, Läden und rund 1.900 Produkte |
-| `sortiment.json` | Was es in welchem Laden gibt. `found` steht auf seiner Webseite, `assumed` ist angenommen, `note` erscheint über der Liste |
+| `sortiment.json` | Was es in welchem Laden gibt. `found` steht auf seiner Webseite, `assumed` ist angenommen, `note` erscheint über der Liste. Danach verteilen sich neue Artikel. `aliases` sind andere Wörter für Produkte (Klopapier) |
 | `img/` | Hamster und Symbole |
 
 - **Zurück zum Original:** Datei löschen. Es gilt sofort die mitgelieferte Fassung, nach einem Neustart liegt sie wieder hier.

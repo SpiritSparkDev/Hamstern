@@ -146,7 +146,7 @@ fun TemplateScreen(ui: Ui, data: AppData, id: String) {
             list?.let { l ->
                 ui.run {
                     addAll(l.id, chosen)
-                    ui.message(if (l.isInbox) "${template.name} steht unter „Noch zu verteilen“" else "${template.name} steht auf „${l.name}“")
+                    ui.message(if (l.isInbox) "Die Zutaten für ${template.name} sind eingetragen" else "${template.name} steht auf „${l.name}“")
                 }
                 ui.nav.popBackStack(Routes.HOME, false)
             }

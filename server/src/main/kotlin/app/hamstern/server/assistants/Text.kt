@@ -1,6 +1,7 @@
 package app.hamstern.server.assistants
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -40,6 +41,36 @@ val START_PRODUCTS: List<KnownProduct> by lazy {
         fun field(name: String) = row.getValue(name).jsonPrimitive.content
         KnownProduct(UUID.fromString(field("id")), field("name"), UUID.fromString(field("category_id")), own = false, stored = false)
     }
+}
+
+/** Was die Läden aus dem Startkatalog führen, angenommenes eingeschlossen: Kennung der Kette, dazu die Vergleichsformen der Namen. */
+class Assortments(val byChain: Map<UUID, Set<String>>, private val aliases: Map<String, List<String>>) {
+    /** Ketten, die einen Artikel führen. Leer bei Unbekanntem. */
+    fun carriers(name: String): Set<UUID> {
+        val key = normalize(name)
+        val names = if (byChain.values.any { key in it }) listOf(key) else otherNames(key, aliases)
+        return byChain.filterValues { stock -> names.any { it in stock } }.keys
+    }
+}
+
+val START_ASSORTMENTS: Assortments by lazy {
+    val root = Json.parseToJsonElement(KnownProduct::class.java.getResource("/web/sortiment.json")!!.readText()).jsonObject
+    fun JsonElement.names() = jsonArray.map { normalize(it.jsonPrimitive.content) }
+    Assortments(
+        root.getValue("chains").jsonArray.map { it.jsonObject }.associate { shop ->
+            UUID.fromString(shop.getValue("chain_id").jsonPrimitive.content) to (shop.getValue("found").names() + shop.getValue("assumed").names()).toSet()
+        },
+        root.getValue("aliases").jsonObject.entries.associate { (name, names) -> normalize(name) to names.names() },
+    )
+}
+
+/**
+ * Unter welchen Vergleichsformen ein Artikel im Sortiment stehen kann, wenn er dort nicht genau so heißt: laut [aliases]
+ * ("Klopapier" ist Toilettenpapier), sonst als Einzahl oder Mehrzahl. Gleich in js/text.js der Webseite und domain/Text.kt der App.
+ */
+fun otherNames(key: String, aliases: Map<String, List<String>>): List<String> = aliases[key] ?: run {
+    val ends = listOf("n", "en", "e", "s")
+    (ends.map { key + it } + ends.filter(key::endsWith).map(key::removeSuffix)).filter { minOf(it.length, key.length) >= 4 }
 }
 
 class ProductIndex(products: List<KnownProduct>) {

@@ -39,10 +39,11 @@ class RepositoryTest {
     private val databases = mutableListOf<HamsternDb>()
     private lateinit var repo: Repository
 
-    private fun device(): Repository {
+    /** [stock]: was die Läden führen. Ohne Angabe nichts, dann wartet Neues im Topf aufs Verteilen von Hand. */
+    private fun device(stock: Assortments = Assortments(emptyMap())): Repository {
         context.getSharedPreferences("hamstern", Context.MODE_PRIVATE).edit().clear().commit()
         val db = Room.inMemoryDatabaseBuilder(context, HamsternDb::class.java).build().also(databases::add)
-        return Repository(db, Preferences(context), scope)
+        return Repository(db, Preferences(context), scope, stock)
     }
 
     @Before fun setUp() = runBlocking {
@@ -152,6 +153,49 @@ class RepositoryTest {
         assertFalse(other.state { it.items.isNotEmpty() }.items.single().item.checked)
         other.import(new)
         assertTrue(other.state { it.items.singleOrNull()?.item?.checked == true }.items.single().item.checked)
+    }
+
+    @Test fun `Neues kommt gleich in alle Läden, die es führen`() = runBlocking {
+        val (rewe, lidl, netto) = listOf("Rewe", "Lidl", "Netto").map(Catalog::chainId)
+        repo = device(Assortments(mapOf(rewe to setOf("milch", "gin"), lidl to setOf("milch"))))
+        repo.prepare()
+        repo.createMe("André")
+        val party = newList("Party")
+        val inbox = repo.state { it.inbox != null }.inbox!!.id
+        val milk = repo.quickAdd(inbox, "2x Milch") as AddResult.Added
+        assertEquals("Lidl und Rewe", milk.shops)
+        var data = repo.state { it.openItems.size == 1 && it.shopLists.size == 2 }
+        assertEquals(setOf(rewe, lidl), data.openItems.single().chainIds)
+        assertTrue(data.undistributed.isEmpty())
+
+        // Noch einmal: nachfragen, mit Menge nur die Menge ändern.
+        assertEquals(AddResult.OnOtherList("Milch", "Lidl und Rewe"), repo.quickAdd(inbox, "Milch"))
+        assertTrue(repo.quickAdd(inbox, "3 Milch") is AddResult.AlreadyOnList)
+        data = repo.state { it.openItems.single().item.quantity == 3.0 }
+        assertTrue(repo.quickAdd(inbox, "3 Milch", evenIfElsewhere = true) is AddResult.Added)
+        repo.state { it.openItems.size == 2 }
+
+        // Wer Laden oder Anlass nennt, meint nur diesen.
+        val nettoList = repo.saveList(null, "Netto", netto, private = false)
+        val gin = repo.quickAdd(nettoList, "Gin") as AddResult.Added
+        val forParty = repo.quickAdd(party, "Gin") as AddResult.Added
+        data = repo.state { it.openItems.size == 4 }
+        assertEquals(setOf(netto), data.items.single { it.item.id == gin.itemId }.chainIds)
+        assertEquals(emptySet<String>(), data.items.single { it.item.id == forParty.itemId }.chainIds)
+
+        // Unbekanntes wartet, bis es einmal zugeteilt war.
+        val own = repo.quickAdd(inbox, "Omas Kompott") as AddResult.Added
+        assertEquals("", own.shops)
+        repo.state { it.undistributed.singleOrNull()?.item?.id == own.itemId }
+        repo.assign(listOf(own.itemId), Place(chainIds = setOf(netto)))
+        repo.setChecked(own.itemId, true)
+        repo.state { d -> d.items.any { it.item.id == own.itemId && it.item.checked } && netto in d.carriers("Omas Kompott") }
+        assertEquals("Netto", (repo.quickAdd(inbox, "Omas Kompott") as AddResult.Added).shops)
+
+        // Abgeschaltet bleibt alles beim Verteilen von Hand.
+        repo.preferences.setFeatures(listOf(Feature.AUTO_SHOPS), false)
+        repo.state { Feature.AUTO_SHOPS !in it }
+        assertEquals("", (repo.quickAdd(inbox, "Milch", evenIfElsewhere = true) as AddResult.Added).shops)
     }
 
     @Test fun `aus dem Topf auf Läden verteilen, rückgängig und Merken`() = runBlocking {
