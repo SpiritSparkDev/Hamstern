@@ -68,7 +68,10 @@ fun Tables.sharedOnly(): Tables {
     // Selbst angelegte Produkte können den Namen eines privaten Artikels verraten ("Ring für Mia").
     val sharedNames = items.mapTo(mutableSetOf()) { normalize(it.name) }
     val hiddenNames = hidden.mapTo(mutableSetOf()) { normalize(it.name) } - sharedNames
-    val products = product.filter { it.createdBy == null || normalize(it.name) !in hiddenNames }
+    // Der unveränderte Startkatalog steckt schon im Server. Ihn bei jedem Abgleich mitzuschicken, kostet nur Datenvolumen.
+    val used = (items.mapNotNull { it.productId } + barcode.map { it.productId } + price.filter { it.itemId == null || it.itemId in itemIds }.mapNotNull { it.productId }).toSet()
+    val products = product.filter { it.id in used || it !in Catalog.untouched }
+        .filter { it.createdBy == null || normalize(it.name) !in hiddenNames }
     val productIds = products.mapTo(mutableSetOf()) { it.id }
 
     // Eine laufende Aufnahme gehört noch dem Gerät, auf dem sie läuft.

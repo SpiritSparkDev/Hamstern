@@ -39,9 +39,9 @@ class TextTest {
     }
 
     @Test fun `Zusammengesetzte Wörter erben die Kategorie des Grundworts`() {
-        assertEquals("Mehl", index.guess("Dinkelmehl")?.name)
-        assertEquals("Schokolade", index.guess("Vollmilchschokolade")?.name)
-        assertEquals("Milch", index.guess("Bio Milch")?.name)
+        assertEquals("Mehl", index.guess("Kastanienmehl")?.name)
+        assertEquals("Schokolade", index.guess("Himbeerschokolade")?.name)
+        assertEquals("Milch", index.guess("Weide Milch")?.name)
         // "Reis" endet auf "Eis", ist aber keins.
         assertEquals("Reis", index.guess("Basmati Reis")?.name)
         assertNull(index.guess("Kolbenhalter"))

@@ -82,11 +82,7 @@ class ListService(private val db: Db) {
     suspend fun add(userId: UUID, items: List<NewItem>): String = db.sql {
         val space = lockSpace(userId)
         val state = State(this, space)
-        val products = ProductIndex(
-            query("SELECT id, name, category_id, created_by FROM product WHERE space_id = ? AND deleted_at IS NULL", space.id) {
-                KnownProduct(it.uuid("id"), it.getString("name"), it.uuidOrNull("category_id"), it.uuidOrNull("created_by") != null)
-            },
-        )
+        val products = products(space.id)
         val lines = items.map { item ->
             val target = item.list?.let { state.find(it) }
             val line = addOne(state, products, item, target ?: Target(state.inbox, null))
@@ -94,6 +90,17 @@ class ListService(private val db: Db) {
         }
         bumpRevision(space.id)
         lines.joinToString("\n")
+    }
+
+    /** Was der Haushalt kennt, ergänzt um den Startkatalog. Gelöschtes bleibt gelöscht. */
+    private fun Connection.products(space: UUID): ProductIndex {
+        val deleted = mutableSetOf<UUID>()
+        val own = query("SELECT id, name, category_id, created_by, deleted_at FROM product WHERE space_id = ?", space) {
+            if (it.getObject("deleted_at") != null) deleted += it.uuid("id")
+            KnownProduct(it.uuid("id"), it.getString("name"), it.uuidOrNull("category_id"), it.uuidOrNull("created_by") != null)
+        }.filter { it.id !in deleted }
+        val categories = query("SELECT id FROM category WHERE space_id = ?", space) { it.uuid("id") }.toSet()
+        return ProductIndex(own + START_PRODUCTS.filter { it.id !in deleted && it.categoryId in categories })
     }
 
     private fun Connection.addOne(state: State, products: ProductIndex, wish: NewItem, target: Target): String {
@@ -134,7 +141,7 @@ class ListService(private val db: Db) {
         exec(
             "INSERT INTO item (space_id, id, list_id, product_id, name, quantity, unit, category_id, note, added_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $NOW, $NOW)",
             // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
-            state.space.id, item.id, item.listId, product?.takeIf { normalize(it.name) == key }?.id, name, wish.quantity, wish.unit, product?.categoryId, wish.note, state.space.personId,
+            state.space.id, item.id, item.listId, product?.takeIf { it.stored && normalize(it.name) == key }?.id, name, wish.quantity, wish.unit, product?.categoryId, wish.note, state.space.personId,
         )
         if (chain != null) addChain(state, item, chain)
         state.open += item

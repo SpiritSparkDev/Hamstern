@@ -4,7 +4,7 @@ import { byId, h, icon, replaceContent, toast } from './dom.js';
 import { Book, isEmptyPlace, place } from './logic.js';
 import { badge, categoryTile, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
 import { Session, Sync } from './sync.js';
-import { countItems, formatQuantity, splitEntries } from './text.js';
+import { countItems, formatQuantity, normalize, splitEntries } from './text.js';
 
 const MAX_BOUGHT = 30;
 const MAX_ON_CARD = 6; // mehr zeigt erst die Liste selbst
@@ -96,19 +96,44 @@ function start() {
   byId('list').replaceChildren();
   byId('inbox-entry').replaceChildren(entryBox(book, 'Was fehlt? Zum Beispiel 2 l Milch, 6 Eier', (text) => addAll(book.inbox?.id, text)));
   setStatus('loading');
+  const mine = book;
+  load('catalog.json').then((catalog) => {
+    if (book !== mine) return;
+    book.useCatalog(catalog);
+    if (sync.revision != null) update();
+  }).catch(() => {});
   sync = new Sync(session, book, {
     onStatus: setStatus,
     onRejected: (error) => toast(`Nicht gespeichert: ${error.message}`),
-    onChange: () => (book.needsStart ? prepare() : render()),
+    onChange: update,
   });
   sync.run().catch(() => {});
+}
+
+const files = new Map();
+/** Eine Datei mit Daten, nur einmal geholt. Nach einem Fehler beim nächsten Mal noch einmal. */
+function load(path) {
+  if (!files.has(path)) {
+    files.set(path, fetch(path).then((response) => {
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
+      return response.json();
+    }).catch((error) => { files.delete(path); throw error; }));
+  }
+  return files.get(path);
+}
+
+/** Nach jedem Abgleich. */
+function update() {
+  if (book.needsStart) prepare();
+  else if (book.addCategories()) commit();
+  else render();
 }
 
 /** Neues Konto ohne Daten: mit dem Startkatalog beginnen. */
 async function prepare() {
   const mine = book;
   try {
-    const catalog = await (await fetch('catalog.json')).json();
+    const catalog = await load('catalog.json');
     if (book !== mine || !book.needsStart) return;
     book.prepare(catalog);
     commit();
@@ -435,14 +460,26 @@ function newListView({ key }) {
   const bought = h('ul', { class: 'items' });
   const summary = h('summary', {});
   const details = h('details', { class: 'bought panel' }, summary, bought);
+  const shopping = h('div', { class: 'tab' }, bar, h('div', { class: 'entry-bar' }, entryBox(book, 'Artikel eintragen', add)), often, groups, empty, details);
+  // Jeder Laden hat ein zweites Blatt mit allem, was es dort gibt.
+  const assortment = now().chain ? newAssortment(key) : null;
+  const tab = (label, showAssortment) => h('button', { type: 'button', 'aria-pressed': String(!showAssortment), onclick: () => {
+    shopping.hidden = showAssortment;
+    assortment.element.hidden = !showAssortment;
+    tabs.forEach((button) => button.setAttribute('aria-pressed', String((button === tabs[1]) === showAssortment)));
+    render();
+    scrollTo(0, 0);
+  } }, label);
+  const tabs = assortment ? [tab('Einkaufsliste', false), tab('Sortiment', true)] : [];
 
   return {
     key,
     children: [
       h('header', { class: 'list-head' }, mark, h('div', { class: 'list-title' }, title, progress), pencil),
-      bar, h('div', { class: 'entry-bar' }, entryBox(book, 'Artikel eintragen', add)), often, groups, empty, details,
+      ...(assortment ? [h('div', { class: 'tabs', role: 'group', 'aria-label': 'Ansicht' }, tabs), shopping, assortment.element] : [shopping]),
     ],
     render({ list, chain, name }) {
+      if (assortment && !assortment.element.hidden) assortment.render();
       const all = list ? book.itemsFor(list) : [];
       const rest = all.filter((item) => !item.checked);
       const done = all.filter((item) => item.checked).sort((a, b) => Date.parse(b.checked_at) - Date.parse(a.checked_at));
@@ -463,6 +500,68 @@ function newListView({ key }) {
       details.hidden = done.length === 0;
       summary.textContent = `Eingekauft (${done.length})`;
       replaceContent(bought, done.slice(0, MAX_BOUGHT).map((item) => checkRow(item, list)));
+    },
+  };
+}
+
+// --- Sortiment: alles, was es in einem Laden gibt, zum Antippen ----------------------------------------
+
+function newAssortment(chainId) {
+  const opened = new Set(); // aufgeklappte Bereiche
+  let data; // undefined, solange es lädt
+  const note = h('p', { class: 'muted note' });
+  const areas = h('div', { class: 'areas' });
+  const nothing = h('p', { class: 'empty', hidden: true });
+  const search = h('input', { type: 'search', placeholder: 'Im Sortiment suchen', 'aria-label': 'Im Sortiment suchen', autocomplete: 'off', enterkeyhint: 'search', oninput: () => draw() });
+  const element = h('div', { class: 'tab', hidden: true }, h('div', { class: 'entry-bar' }, search), note, areas, nothing);
+
+  const toggle = ({ name, item }) => {
+    if (item) return change(() => book.removeFromShop(item.id, chainId), `${item.name} von der Liste genommen`);
+    const result = change(() => book.add(book.shopList(chainId).id, name));
+    if (result.kind === 'joined') toast(`${name} gilt jetzt für ${book.describe(book.placeOf(book.item(result.id)))}`);
+  };
+
+  const chip = (product, mixed) => h('button', {
+    type: 'button', class: `chip product ${mixed && product.assumed ? 'assumed' : ''}`, 'aria-pressed': String(!!product.item), 'data-key': `product ${product.name}`,
+    title: mixed && product.assumed ? 'Angenommen, nicht auf der Webseite gesehen' : null, onclick: () => toggle(product),
+  }, icon(product.item ? 'check' : 'plus'), product.name);
+
+  function draw() {
+    const query = normalize(search.value);
+    const all = book.assortment(chainId, data);
+    const mixed = (data?.found.length ?? 0) > 0;
+    const total = all.reduce((sum, { count }) => sum + count, 0);
+    note.textContent = `${total.toLocaleString('de')} Produkte. ${data?.note ?? 'Für diesen Laden gibt es noch keine eigenen Angaben. Hier steht alles, was zu seinen Abteilungen passt.'}`;
+
+    const shown = !query ? all : all.map((entry) => {
+      const groups = entry.groups.map((group) => ({ ...group, products: group.products.filter((product) => normalize(product.name).includes(query)) })).filter((group) => group.products.length);
+      return { ...entry, groups, count: groups.reduce((sum, group) => sum + group.products.length, 0) };
+    }).filter((entry) => entry.count);
+    nothing.hidden = shown.length > 0;
+    nothing.textContent = `Nichts gefunden für „${search.value.trim()}“. Eintragen kannst du es trotzdem auf der Einkaufsliste.`;
+
+    replaceContent(areas, shown.map(({ area, count, open: noted, groups }) => {
+      const id = area?.id ?? '';
+      const isOpen = !!query || opened.has(id);
+      // Zugeklapptes bleibt leer, sonst stünden immer alle Produkte im Dokument.
+      const body = isOpen && h('div', { class: 'area-body' }, groups.map(({ category, products }) => h('section', {},
+        h('h4', {}, category?.name ?? 'Ohne Kategorie'), h('div', { class: 'chips' }, products.map((product) => chip(product, mixed))))));
+      return h('section', { class: 'panel area' },
+        h('h3', {}, h('button', {
+          type: 'button', class: 'area-head', 'aria-expanded': String(isOpen), 'data-key': `area ${id}`, disabled: !!query,
+          onclick: () => { if (!opened.delete(id)) opened.add(id); draw(); },
+        }, categoryTile(book, area?.id), h('span', { class: 'area-name' }, area?.name ?? 'Ohne Kategorie'),
+        noted > 0 && h('span', { class: 'noted' }, `${noted} auf der Liste`), h('span', { class: 'count' }, String(count)), icon('chevron-right'))),
+        body);
+    }));
+  }
+
+  return {
+    element,
+    render() {
+      if (data !== undefined) return draw();
+      load('sortiment.json').then(({ chains }) => { data = chains.find((entry) => entry.chain_id === chainId) ?? null; draw(); })
+        .catch(() => { note.textContent = 'Das Sortiment konnte nicht geladen werden.'; });
     },
   };
 }

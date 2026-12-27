@@ -1,5 +1,9 @@
 package app.hamstern.server.assistants
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
@@ -26,7 +30,17 @@ private val UNITS = mapOf(
 /** Schreibweise der App, Unbekanntes bleibt, wie es ist. */
 fun normalizeUnit(unit: String): String = UNITS[unit.lowercase(Locale.GERMAN).trimEnd('.')] ?: unit
 
-class KnownProduct(val id: UUID, val name: String, val categoryId: UUID?, val own: Boolean)
+/** [stored]: steht in den Daten des Haushalts. Sonst ist es nur aus dem Startkatalog bekannt, und kein Artikel darf darauf verweisen. */
+class KnownProduct(val id: UUID, val name: String, val categoryId: UUID?, val own: Boolean, val stored: Boolean = true)
+
+/** Die Produkte aus dem Startkatalog. Geräte schicken davon nur mit, was benutzt oder geändert ist. */
+val START_PRODUCTS: List<KnownProduct> by lazy {
+    val text = KnownProduct::class.java.getResource("/web/catalog.json")!!.readText()
+    Json.parseToJsonElement(text).jsonObject.getValue("product").jsonArray.map { it.jsonObject }.map { row ->
+        fun field(name: String) = row.getValue(name).jsonPrimitive.content
+        KnownProduct(UUID.fromString(field("id")), field("name"), UUID.fromString(field("category_id")), own = false, stored = false)
+    }
+}
 
 class ProductIndex(products: List<KnownProduct>) {
     private val byKey = products.sortedByDescending { it.own }.map { normalize(it.name) to it }.distinctBy { it.first }

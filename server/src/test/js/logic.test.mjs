@@ -5,7 +5,9 @@ import { beforeEach, test } from 'node:test';
 import { Book, place } from '../../main/resources/web/js/logic.js';
 import { formatQuantity, lastEntry, parseEntry, parseQuantity, splitEntries, stepQuantity } from '../../main/resources/web/js/text.js';
 
-const catalog = JSON.parse(readFileSync(new URL('../../main/resources/web/catalog.json', import.meta.url)));
+const read = (file) => JSON.parse(readFileSync(new URL(`../../main/resources/web/${file}`, import.meta.url)));
+const catalog = read('catalog.json');
+const shops = read('sortiment.json').chains;
 let clock;
 let book;
 const chain = (name) => book.chains.find((c) => c.name === name).id;
@@ -37,20 +39,77 @@ test('a new account starts with catalog, household and inbox', () => {
   assert.equal(book.needsStart, false);
   assert.deepEqual(book.chains.map((c) => c.name), ['Edeka', 'Globus', 'Lidl', 'Netto', 'Rewe']);
   const { tables } = book.export();
-  assert.equal(tables.product.length, catalog.product.length);
-  assert.equal(tables.product[0].updated_at, catalog.product[0].updated_at);
+  assert.equal(tables.category[0].updated_at, catalog.category[0].updated_at);
   assert.equal(tables.chain_category.length, catalog.chain_category.length);
   assert.equal(tables.shopping_list[0].is_inbox, true);
 });
 
 test('adds with quantity and category, and knows what is already there', () => {
-  assert.equal(book.quickAdd(book.inbox.id, '2 l dinkelmehl').kind, 'added');
-  const [item] = named('Dinkelmehl');
+  assert.equal(book.quickAdd(book.inbox.id, '2 l kastanienmehl').kind, 'added');
+  const [item] = named('Kastanienmehl');
   assert.deepEqual([item.quantity, item.unit, item.product_id], [2, 'l', null]);
   assert.equal(book.category(item.category_id).name, book.category(book.products.exact('Mehl').category_id).name);
-  assert.equal(book.quickAdd(book.inbox.id, '3 Dinkelmehl').kind, 'exists');
-  assert.equal(named('Dinkelmehl')[0].quantity, 3);
+  assert.equal(book.quickAdd(book.inbox.id, '3 Kastanienmehl').kind, 'exists');
+  assert.equal(named('Kastanienmehl')[0].quantity, 3);
   assert.equal(book.quickAdd(book.inbox.id, '  '), null);
+});
+
+test('catalog products reach the own data only once they are used', () => {
+  assert.equal(book.products.exact('Kürbiskernöl').name, 'Kürbiskernöl');
+  assert.equal(book.export().tables.product, undefined);
+  book.quickAdd(book.inbox.id, 'Kürbiskernöl');
+  const { tables } = book.export();
+  assert.deepEqual(tables.product.map((row) => row.name), ['Kürbiskernöl']);
+  assert.equal(tables.item[0].product_id, tables.product[0].id);
+});
+
+test('an existing account gets new categories once, but not what was deleted', () => {
+  const [gone, missing] = ['Kosmetik', 'Pflanzen und Garten'].map((name) => catalog.category.find((row) => row.name === name));
+  const tables = { category: catalog.category.filter((row) => row !== missing).map((row) => (row === gone ? { ...row, deleted_at: row.updated_at } : row)) };
+  book = new Book(() => (clock += 1000));
+  book.load({ me_id: null, tables });
+  assert.equal(book.addCategories(), false);
+  book.useCatalog(catalog);
+  assert.equal(book.addCategories(), true);
+  assert.deepEqual(book.export().tables.category, [missing]);
+  assert.equal(book.category(gone.id), null);
+  assert.equal(book.addCategories(), false);
+});
+
+test('the assortment only names known products of known shops', () => {
+  assert.deepEqual(shops.map((shop) => book.chain(shop.chain_id).name), shops.map((shop) => shop.name));
+  for (const shop of shops) {
+    const names = [...shop.found, ...shop.assumed];
+    assert.deepEqual(names.filter((name) => !book.products.exact(name)), [], shop.name);
+    assert.equal(new Set(names).size, names.length, shop.name);
+  }
+  // Ein Tipp trägt den Namen unverändert ein, auch von Hand getippt.
+  assert.deepEqual(catalog.product.filter(({ name }) => splitEntries(name).length !== 1 || parseEntry(name).name !== name).map(({ name }) => name), []);
+});
+
+test('the assortment groups by area and knows what is on the list', () => {
+  const [rewe, lidl] = [chain('Rewe'), chain('Lidl')];
+  const data = { found: ['Gin', 'Äpfel', 'Birnen'], assumed: ['Tomaten'] };
+  const list = book.shopList(rewe);
+  const { id } = book.quickAdd(list.id, 'Birnen');
+  book.quickAdd(list.id, 'Omas Kompott');
+  book.assign(id, place(null, [rewe, lidl]));
+  const shown = () => book.assortment(rewe, data).map(({ area, count, open, groups }) => [area?.name ?? null, count, open, groups.map((g) => g.products.map((p) => p.name + (p.assumed ? '?' : '') + (p.item ? '!' : '')))]);
+  assert.deepEqual(shown(), [
+    ['Obst und Gemüse', 3, 1, [['Äpfel', 'Birnen!'], ['Tomaten?']]],
+    ['Getränke', 1, 0, [['Gin']]],
+    [null, 1, 1, [['Omas Kompott!']]],
+  ]);
+
+  book.removeFromShop(id, rewe);
+  assert.deepEqual(book.placeOf(book.item(id)).chainIds, [lidl]);
+  book.removeFromShop(id, lidl);
+  assert.equal(book.item(id), null);
+
+  // Ein eigener Laden ohne Angaben zeigt, was zu seinen Abteilungen passt.
+  const own = book.addShop('Hofladen').default_chain_id;
+  book.put('chain', { ...book.chain(own), category_ids: [book.categories.find((c) => c.name === 'Obst und Gemüse').id] });
+  assert.deepEqual(book.assortment(own, null).map(({ area }) => area.name), ['Obst und Gemüse']);
 });
 
 test('one item in several shops is done everywhere', () => {

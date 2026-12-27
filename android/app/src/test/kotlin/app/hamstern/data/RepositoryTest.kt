@@ -304,6 +304,14 @@ class RepositoryTest {
         assertEquals(Fit.ALSO_HERE, repo.state { d -> d.items.size == 1 && d.butterAtLidl() != Fit.UNKNOWN_HERE }.butterAtLidl())
     }
 
+    @Test fun `vom Startkatalog geht nur mit, was benutzt ist`() = runBlocking {
+        val list = newList()
+        repo.quickAdd(list, "Milch")
+        repo.state { it.items.isNotEmpty() }
+        assertEquals(listOf("Milch"), repo.transfer.parse(repo.exportShared()).tables.product.map { it.name })
+        assertEquals("Die Sicherung ist vollständig", Catalog.products.size, repo.transfer.parse(repo.export()).tables.product.size)
+    }
+
     @Test fun `zwei Geräte kommen zum selben Stand, Privates bleibt privat`() = runBlocking {
         newList()
         val rewe = Place(chainIds = setOf(Catalog.chainId("Rewe")))
