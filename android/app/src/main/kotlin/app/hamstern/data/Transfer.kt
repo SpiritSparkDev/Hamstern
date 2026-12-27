@@ -24,6 +24,8 @@ data class Export(
     /** Person, der dieses Gerät gehört. */
     @SerialName("me_id") val meId: String?,
     val tables: Tables,
+    /** Nur beim Abgleich mit dem Server: Private Listen sind dabei und werden zurückerwartet. */
+    val personal: Boolean = false,
 ) {
     companion object {
         const val FORMAT = "hamstern-export"
@@ -95,6 +97,25 @@ fun Tables.sharedOnly(): Tables {
     )
 }
 
+/**
+ * Was der Server bekommt: das Gemeinsame und dazu die eigenen privaten Listen. Die sieht dort nur das eigene Konto.
+ * Private Artikel verweisen nur auf Produkte, die ohnehin geteilt sind, denn Produkte sehen alle im Haushalt.
+ */
+fun Tables.forServer(): Tables {
+    val shared = sharedOnly()
+    val lists = shoppingList.filter { it.visibility == Visibility.PRIVATE }
+    val listIds = lists.mapTo(mutableSetOf()) { it.id }
+    val productIds = shared.product.mapTo(mutableSetOf()) { it.id }
+    val items = item.filter { it.listId in listIds }.map { if (it.productId == null || it.productId in productIds) it else it.copy(productId = null) }
+    val itemIds = items.mapTo(mutableSetOf()) { it.id }
+    return shared.copy(
+        shoppingList = shared.shoppingList + lists,
+        item = shared.item + items,
+        itemChain = shared.itemChain + itemChain.filter { it.itemId in itemIds },
+        itemRequester = shared.itemRequester + itemRequester.filter { it.itemId in itemIds },
+    )
+}
+
 class ImportException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class Transfer(private val db: HamsternDb) {
@@ -107,11 +128,19 @@ class Transfer(private val db: HamsternDb) {
         return json.encodeToString(Export.serializer(), Export(exportedAt = Instant.now(), meId = meId, tables = tables))
     }
 
-    /** Nur, was der Haushalt sehen darf. Private Listen verlassen das Gerät nie. */
+    /** Nur, was der Haushalt sehen darf. Für andere Handys: Private Listen sind nicht dabei. */
     suspend fun exportShared(meId: String?): String {
         val tables = db.withTransaction { readAll() }.sharedOnly()
         return compactJson.encodeToString(Export.serializer(), Export(exportedAt = Instant.now(), meId = meId, tables = tables))
     }
+
+    /** Für den eigenen Server, mit den privaten Listen. */
+    suspend fun exportForServer(meId: String?): String {
+        val tables = db.withTransaction { readAll() }.forServer()
+        return compactJson.encodeToString(Export.serializer(), Export(exportedAt = Instant.now(), meId = meId, tables = tables, personal = true))
+    }
+
+    suspend fun serverFingerprint(): String = hash(db.withTransaction { readAll() }.forServer())
 
     /** Ändert sich nur, wenn sich an den Daten etwas geändert hat. */
     suspend fun fingerprint(): String = hash(db.withTransaction { readAll() })

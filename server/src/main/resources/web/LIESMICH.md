@@ -9,6 +9,7 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `js/logic.js` | Regeln: eintragen, verteilen, abhaken, ändern |
 | `js/text.js` | Versteht Eingaben wie „2 l Milch“, sucht Produkte |
 | `js/app.js`, `js/parts.js`, `js/dom.js` | Oberfläche: Übersicht, Listen, Seitenleiste, Fenster |
+| `js/household.js` | Gemeinsamer Haushalt: einladen, beitreten, verlassen |
 | `js/connect.js` | QR-Code, mit dem sich die App anmeldet |
 | `js/sync.js` | Anmeldung und Abgleich mit dem Server |
 | `catalog.json` | Startkatalog: Kategorien, Läden und rund 1.900 Produkte |

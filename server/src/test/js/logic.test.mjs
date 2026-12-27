@@ -239,6 +239,33 @@ test('groups by area, and only recent purchases count for this trip', () => {
   assert.equal(book.justBought(book.itemsFor(rewe)).length, 0);
 });
 
+test('private lists stay apart from the shared shops', () => {
+  const list = book.newList('Geschenke', null, false, true);
+  assert.deepEqual([list.visibility, list.household_id], ['private', null]);
+  book.quickAdd(list.id, 'Ring');
+  // Eine eigene Kategorie würde ein Produkt anlegen, das alle im Haushalt sehen.
+  const [ring] = named('Ring');
+  const [category] = book.categories.filter((c) => c.level === 3);
+  book.updateItem(ring.id, { name: 'Ring', category_id: category.id, place: place(list.id) });
+  assert.equal(named('Ring')[0].category_id, category.id);
+  assert.equal([...book.rows.product.values()].some((product) => product.name === 'Ring'), false);
+
+  // Eine private Liste für einen Laden ersetzt nicht dessen gemeinsame.
+  const own = book.newList('Meins bei Rewe', chain('Rewe'), false, true);
+  assert.equal(book.listForChain(chain('Rewe')), null);
+  book.quickAdd(own.id, 'Milch');
+  const shop = book.shopList(chain('Rewe'));
+  assert.notEqual(shop.id, own.id);
+  assert.equal(book.quickAdd(shop.id, 'Milch').kind, 'added');
+  assert.deepEqual([on(own), on(book.list(shop.id))], [['Milch'], ['Milch']]);
+
+  book.setPrivate(list.id, false);
+  assert.deepEqual([book.list(list.id).visibility, book.list(list.id).household_id], ['household', book.householdId]);
+  book.setPrivate(book.inbox.id, true);
+  assert.equal(book.inbox.visibility, 'household');
+  assert.equal(book.export().personal, true);
+});
+
 test('something new goes to every shop that carries it', () => {
   book.useAssortment({ chains: [{ chain_id: chain('Rewe'), found: ['Milch', 'Gin'], assumed: [] }, { chain_id: chain('Lidl'), found: [], assumed: ['Milch'] }] });
   const party = book.newList('Silvester');
@@ -276,4 +303,13 @@ test('the real assortment covers everyday things', () => {
   // Andere Wörter führen zu bekannten Produkten und sind nicht selbst welche.
   assert.deepEqual(Object.values(assortment.aliases).flat().filter((name) => !book.products.exact(name)), []);
   assert.deepEqual(Object.keys(assortment.aliases).filter((name) => book.products.exact(name)), []);
+});
+
+test('private lists stay out of the automatic distribution', () => {
+  book.useAssortment({ chains: [{ chain_id: chain('Rewe'), found: ['Milch'], assumed: [] }] });
+  const own = book.newList('Meins bei Lidl', chain('Lidl'), false, true);
+  book.quickAdd(own.id, 'Milch');
+  // Die Milch auf der privaten Liste sieht im Haushalt sonst niemand, also kommt sie noch einmal zu den Läden.
+  assert.deepEqual([book.quickAdd(book.inbox.id, '2 Milch').shops, named('Milch').length], ['Lidl und Rewe', 2]);
+  assert.deepEqual([on(own), named('Milch').find((item) => item.list_id === own.id).quantity], [['Milch'], null]);
 });

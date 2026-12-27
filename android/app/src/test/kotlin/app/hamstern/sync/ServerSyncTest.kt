@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.HamsternDb
+import app.hamstern.data.Place
 import app.hamstern.data.Preferences
 import app.hamstern.data.Repository
 import kotlinx.coroutines.CoroutineScope
@@ -87,8 +88,8 @@ class ServerSyncTest {
             // Aus zwei Haushalten und zwei Töpfen wird je einer, von selbst und auf beiden Handys derselbe.
             val a = andre.await { it.has("Brot") && it.persons.size == 2 }
             val b = mia.await { it.has("Milch") && it.inbox!!.id == a.inbox!!.id }
-            assertFalse(b.has("Ring"))
-            assertTrue(b.lists.none { it.name == "Geschenke" })
+            // Dasselbe Konto, also auch dieselben privaten Listen.
+            assertTrue(b.has("Ring"))
 
             TestAssistant(url, email, PASSWORD).call("add_items", """{"items":[{"name":"Toast"},{"name":"Sahne","quantity":2,"unit":"Becher"}]}""")
             val dictated = andre.await { it.has("Toast") && it.has("Sahne") }.items.first { it.item.name == "Sahne" }.item
@@ -154,5 +155,68 @@ class ServerSyncTest {
         assertEquals(inbox, data.inbox!!.id)
         assertEquals(2, data.undistributed.size)
         assertEquals(listOf("André"), data.persons.map { it.name })
+    }
+
+    @Test fun `Einladungslinks`() {
+        assertEquals(InviteLink("https://hamstern.example.org", "ab-_1"), InviteLink.parse("https://hamstern.example.org/#einladung=ab-_1"))
+        assertEquals("http://localhost:8080", InviteLink.parse("http://localhost:8080/#einladung=abc")!!.url)
+        for (text in listOf("https://example.org", "https://example.org/#einladung=", "http://example.org/#einladung=abc", "https://example.org/#einladung=a b", "hamstern:login:1:abc:https://example.org")) {
+            assertNull(text, InviteLink.parse(text))
+        }
+    }
+
+    @Test fun `zwei Konten in einem Haushalt`() = runBlocking {
+        assumeTrue(testServer != null)
+        val url = testServer!!
+        val andre = device("André")
+        andre.quickAdd(andre.await { true }.inbox!!.id, "Milch")
+        val secret = andre.saveList(null, "Geschenke", null, private = true)
+        andre.quickAdd(secret, "Ring")
+        val first = ServerSync(andre, scope)
+        first.register(url, email, PASSWORD, "")
+        assertTrue(first.problem, first.syncNow())
+        val link = InviteLink.parse(first.invite().url)!!
+
+        val mia = device("Mia")
+        mia.quickAdd(mia.await { true }.inbox!!.id, "Brot")
+        val second = ServerSync(mia, scope)
+        second.register(url, "mia-$email", PASSWORD, "", link.code)
+        assertEquals("André", second.checkInvite(link.code).from)
+        second.join(link.code)
+        assertEquals(listOf("André", "Mia"), second.household().members.map { it.name })
+
+        assertTrue(first.problem, first.syncNow())
+        val a = andre.await { it.has("Brot") && it.persons.size == 2 }
+        val b = mia.await { it.has("Milch") && it.inbox!!.id == a.inbox!!.id }
+        // Beide Artikel wurden gleich auf die Läden verteilt. Jeder Laden hat danach nur noch eine gemeinsame Liste.
+        assertEquals(listOf("Brot", "Milch"), b.openItems.map { it.item.name }.sorted())
+        assertTrue(b.undistributed.isEmpty() && b.openItems.all { it.chainIds.size > 1 })
+        assertEquals(b.shopLists.size, b.shopLists.distinctBy { it.defaultChainId }.size)
+        assertFalse(b.has("Ring") || b.lists.any { it.name == "Geschenke" })
+
+        // Das zweite Gerät desselben Kontos bekommt die private Liste.
+        val tablet = device("André")
+        val third = ServerSync(tablet, scope)
+        third.login(url, email, PASSWORD)
+        assertTrue(third.problem, third.syncNow())
+        assertTrue(tablet.await { it.has("Ring") }.lists.any { it.name == "Geschenke" })
+
+        // Wird etwas Gemeinsames privat, verschwindet es bei Mia, und danach herrscht Ruhe.
+        val milk = a.items.first { it.item.name == "Milch" }.item.id
+        andre.assign(listOf(milk), Place(secret, emptySet()))
+        assertTrue(first.problem, first.syncNow())
+        assertTrue(second.problem, second.syncNow())
+        mia.await { !it.has("Milch") && it.items.none { row -> row.item.name.isEmpty() } }
+        val calm = mia.serverFingerprint()
+        assertTrue(second.problem, second.syncNow())
+        assertEquals(calm, mia.serverFingerprint())
+        assertTrue(andre.await { true }.has("Milch"))
+
+        second.leave()
+        assertEquals(1, second.household().members.size)
+        andre.quickAdd(a.inbox!!.id, "Kaffee")
+        assertTrue(first.syncNow() && second.syncNow())
+        assertFalse(mia.await { true }.has("Kaffee"))
+        assertTrue(mia.await { true }.has("Brot"))
     }
 }

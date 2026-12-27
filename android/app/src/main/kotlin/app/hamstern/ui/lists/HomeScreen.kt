@@ -245,10 +245,11 @@ fun ListDialog(ui: Ui, list: ShoppingList?, onDismiss: () -> Unit, onSaved: (Str
             ui.run { val id = saveList(list?.id, name, chainId, private); onSaved(id) }
         },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Eine Liste, die jemand anderes angelegt hat, nimmt man ihm nicht einfach weg.
+        if (list?.ownerId == null || list.ownerId == ui.repo.preferences.meId.value) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Private Liste", style = MaterialTheme.typography.labelLarge)
-                Text("Wird später nicht mit dem Haushalt geteilt", style = MaterialTheme.typography.bodySmall)
+                Text("Nur du siehst sie, nicht dein Haushalt", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier)
             Switch(private, { private = it })

@@ -155,6 +155,29 @@ class RepositoryTest {
         assertTrue(other.state { it.items.singleOrNull()?.item?.checked == true }.items.single().item.checked)
     }
 
+    @Test fun `Private Laden-Listen bleiben beim Verteilen außen vor`() = runBlocking {
+        val (rewe, lidl) = listOf("Rewe", "Lidl").map(Catalog::chainId)
+        repo = device(Assortments(mapOf(rewe to setOf("milch"))))
+        repo.prepare()
+        repo.createMe("André")
+        val inbox = repo.state { it.inbox != null }.inbox!!.id
+        val own = repo.saveList(null, "Meins bei Lidl", lidl, private = true)
+        val secret = repo.quickAdd(own, "Milch") as AddResult.Added
+        repo.state { it.openItems.size == 1 }
+
+        // Die Milch auf der privaten Liste sieht im Haushalt sonst niemand, also kommt sie noch einmal zu den Läden.
+        assertTrue(repo.quickAdd(inbox, "2 Milch") is AddResult.Added)
+        val data = repo.state { it.openItems.size == 2 }
+        assertEquals(null, data.openItems.single { it.item.id == secret.itemId }.item.quantity)
+        assertTrue(rewe in data.openItems.single { it.item.id != secret.itemId }.chainIds)
+
+        // Und umgekehrt ändert ein Eintrag auf der privaten Liste nichts am gemeinsamen Artikel.
+        val mine = repo.saveList(null, "Meins bei Rewe", rewe, private = true)
+        assertTrue(repo.quickAdd(mine, "Milch") is AddResult.Added)
+        repo.state { it.openItems.size == 3 }
+        Unit
+    }
+
     @Test fun `Neues kommt gleich in alle Läden, die es führen`() = runBlocking {
         val (rewe, lidl, netto) = listOf("Rewe", "Lidl", "Netto").map(Catalog::chainId)
         repo = device(Assortments(mapOf(rewe to setOf("milch", "gin"), lidl to setOf("milch"))))

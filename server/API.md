@@ -7,7 +7,7 @@ Geschützte Endpunkte brauchen `Authorization: Bearer <accessToken>`.
 
 | Methode | Pfad | Body | Antwort |
 |---|---|---|---|
-| POST | `/auth/register` | `name`, `email`, `password` (≥ 10 Zeichen), `registrationCode`? | 201 `TokenResponse` |
+| POST | `/auth/register` | `name`, `email`, `password` (≥ 10 Zeichen), `registrationCode`? oder `inviteCode`? | 201 `TokenResponse` |
 | POST | `/auth/login` | `email`, `password` | 200 `TokenResponse` |
 | POST | `/auth/code` | `code` aus dem QR-Code der Webseite | 200 `TokenResponse`, 401 `invalid_login_code` |
 | POST | `/auth/refresh` | `refreshToken` | 200 `TokenResponse` (neues Refresh-Token, altes wird ungültig) |
@@ -31,7 +31,7 @@ Rate-Limit: 10 Anfragen pro Minute und IP auf register/login/code/refresh (429 `
 | POST | `/me/password` | `currentPassword`, `newPassword` | 204, beendet alle Sitzungen und trennt alle Assistenten |
 | PUT | `/me/avatar` | Bilddaten (JPEG/PNG, ≤ 5 MB) als Body | `User` |
 | DELETE | `/me/avatar` | | 204 |
-| DELETE | `/me` | `password` | 204, löscht Konto, Profilfoto und Listen |
+| DELETE | `/me` | `password` | 204, löscht Konto, Profilfoto und private Listen, die gemeinsamen erst mit dem letzten Konto des Haushalts |
 | GET | `/users/{id}/avatar` | | JPEG |
 
 `User`: `id`, `name`, `email`, `hasAvatar`, `createdAt`.
@@ -47,6 +47,21 @@ Rate-Limit: 10 Anfragen pro Minute und IP auf register/login/code/refresh (429 `
 `text` ist `hamstern:login:1:<code>:<PUBLIC_URL>`. Die App schickt `code` an `/auth/code` dieser Adresse. Pro Konto gilt
 nur der neueste Code, fünf Minuten lang und nur einmal. Ein neues Passwort macht ihn ungültig.
 
+## Gemeinsamer Haushalt (angemeldet)
+
+| Methode | Pfad | Body | Antwort |
+|---|---|---|---|
+| GET | `/household` | | `members`: `name`, `me` |
+| POST | `/household/invite` | | 201 `url` (Link, steckt auch im QR-Code), `qr` (SVG), `expiresAt` |
+| DELETE | `/household/invite` | | 204, die offene Einladung gilt nicht mehr |
+| POST | `/household/invite/check` | `code` | `from`, `members` (Namen), 404 `invalid_invite`, 409 `already_member` |
+| POST | `/household/join` | `code` | `members` |
+| POST | `/household/leave` | | `members`, 409 `not_shared` |
+
+`url` ist `<PUBLIC_URL>/#einladung=<code>`. Der Code gilt sieben Tage und einmal; pro Haushalt gilt nur der neueste. Als `inviteCode`
+beim Registrieren ersetzt er den Registrierungscode, beigetreten wird trotzdem erst mit `/household/join`. Beitreten nimmt die
+bisherigen Listen mit, Verlassen eine Kopie der gemeinsamen. Danach zählt eine höhere `revision`, daran merken es alle Geräte.
+
 ## Abgleich (angemeldet)
 
 | Methode | Pfad | Body | Antwort |
@@ -57,6 +72,9 @@ nur der neueste Code, fünf Minuten lang und nur einmal. Ein neues Passwort mach
 Format und Regeln stehen in [docs/schema](../docs/schema/README.md). Ein Aufruf reicht: Der Server führt die Daten
 zusammen und schickt alles zurück, die App übernimmt es nach denselben Regeln. Solange sie offen ist, fragt sie alle
 zehn Sekunden nach `revision` und gleicht nur ab, wenn sich die Zahl geändert hat.
+
+Mit `"personal": true` neben `tables` gehen auch private Listen hin und zurück, sichtbar nur für das eigene Konto. Ohne
+(Apps bis 0.9) nimmt der Server keine an und schickt keine.
 
 ## Assistenten verwalten (angemeldet)
 
@@ -78,7 +96,7 @@ Nicht unter `/api/v1`, sondern direkt unter der Domain. Assistenten finden alles
 | `/mcp` | Model Context Protocol über POST, Fassungen 2026-07-28, 2025-11-25, 2025-06-18 und 2025-03-26 |
 
 Werkzeuge: `add_items` (Artikel eintragen, ohne Laden in alle Läden, die ihn führen, Unbekanntes unter „Noch zu verteilen“), `show_lists`, `remove_items`. Private
-Listen kennt der Server nicht. Ein Token für Assistenten gilt nur für `/mcp`, eines der App nur für `/api/v1`.
+Listen sehen Assistenten nicht. Ein Token für Assistenten gilt nur für `/mcp`, eines der App nur für `/api/v1`.
 Access-Tokens gelten eine Stunde. Rate-Limit: 120 Anfragen pro Minute und IP, für die Zustimmung 10.
 
 ## Fehlercodes
@@ -87,4 +105,4 @@ Access-Tokens gelten eine Stunde. Rate-Limit: 120 Anfragen pro Minute und IP, f�
 `invalid_registration_code`, `invalid_credentials`, `invalid_login_code`, `unauthorized`, `invalid_refresh_token`,
 `refresh_token_expired`, `refresh_token_reused`, `invalid_image`, `image_too_large`,
 `invalid_export`, `unsupported_version`, `invalid_data`, `too_large`, `forbidden_origin`,
-`rate_limited`, `not_found`, `internal`.
+`invalid_invite`, `already_member`, `not_shared`, `rate_limited`, `not_found`, `internal`.

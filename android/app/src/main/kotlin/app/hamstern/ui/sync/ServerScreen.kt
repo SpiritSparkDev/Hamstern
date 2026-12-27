@@ -3,6 +3,7 @@ package app.hamstern.ui.sync
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,7 +50,11 @@ import app.hamstern.R
 import app.hamstern.data.ServerAccount
 import app.hamstern.sync.Assistant
 import app.hamstern.sync.AssistantsAnswer
+import app.hamstern.sync.InviteAnswer
+import app.hamstern.sync.InviteLink
+import app.hamstern.sync.InvitePreview
 import app.hamstern.sync.LoginCode
+import app.hamstern.sync.Member
 import app.hamstern.sync.ServerApi
 import app.hamstern.sync.ServerException
 import app.hamstern.sync.ServerState
@@ -93,6 +99,13 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     val scanned by ui.server.scanned.collectAsStateWithLifecycle()
+    val invited by ui.server.invited.collectAsStateWithLifecycle()
+    LaunchedEffect(invited) {
+        invited?.let {
+            address = it.url.removePrefix("https://")
+            isNew = old == null
+        }
+    }
 
     fun attempt(login: suspend () -> Unit) {
         busy = true
@@ -115,13 +128,14 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
             error = "Das ist keine Adresse, die Hamstern verwenden kann. Sie sieht zum Beispiel so aus: hamstern.example.org"
             return
         }
-        attempt { if (isNew) ui.server.register(url, email, password, code) else ui.server.login(url, email, password) }
+        attempt { if (isNew) ui.server.register(url, email, password, code, invited?.takeIf { it.url == url }?.code) else ui.server.login(url, email, password) }
     }
 
-    if (old != null) Text("Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.", style = MaterialTheme.typography.bodyLarge)
+    if (invited != null) Text("Du bist in einen gemeinsamen Haushalt eingeladen. Leg dir ein eigenes Konto an oder melde dich an, dann geht es weiter.", style = MaterialTheme.typography.bodyLarge)
+    else if (old != null) Text("Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.", style = MaterialTheme.typography.bodyLarge)
     else Hint("Mit deinem eigenen Hamstern-Server sind die Listen auf allen Handys gleich, auch unterwegs. Und du kannst Claude sagen, was du brauchst: Es steht dann hier.")
     OutlinedButton({ error = null; ui.nav.navigate(Routes.SERVER_SCAN) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("QR-Code scannen") }
-    Hint("Am schnellsten geht es, wenn du am PC auf der Webseite deines Servers angemeldet bist: Dort zeigt „App verbinden“ den QR-Code.")
+    Hint("Am schnellsten geht es, wenn du am PC auf der Webseite deines Servers angemeldet bist: Dort zeigt „App verbinden“ den QR-Code. Auch eine Einladung in einen Haushalt kannst du hier scannen.")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ToggleChip("Anmelden", !isNew, { isNew = false })
         ToggleChip("Neues Konto", isNew, { isNew = true })
@@ -139,10 +153,10 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
         password, { password = it }, Modifier.fillMaxWidth().semantics { contentType = if (isNew) ContentType.NewPassword else ContentType.Password },
         label = { Text("Passwort") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
         supportingText = if (isNew) { { Text("Mindestens 10 Zeichen") } } else null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (isNew) ImeAction.Next else ImeAction.Done),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (isNew && invited == null) ImeAction.Next else ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (ready) connect() }),
     )
-    if (isNew) {
+    if (isNew && invited == null) {
         OutlinedTextField(
             code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Registrierungscode") }, supportingText = { Text("Nur nötig, wenn der Server einen verlangt") }, singleLine = true,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
@@ -151,13 +165,13 @@ private fun ConnectForm(ui: Ui, old: ServerAccount?) {
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge) }
     MainButton(if (busy) "Verbinde …" else if (isNew) "Konto anlegen" else "Anmelden", ::connect, Modifier.fillMaxWidth(), enabled = ready)
-    Hint("Gemeinsame Listen, Läden und Preise werden dabei auf den Server übertragen. Private Listen bleiben auf diesem Handy.")
+    Hint("Deine Listen, Läden und Preise werden dabei auf den Server übertragen. Private Listen sieht dort nur dein Konto.")
     if (old != null) TextButton({ ui.run { ui.server.logout() } }) { Text("Server entfernen") }
 
     // Ein fremder QR-Code könnte die Listen zu einem fremden Server schicken, deshalb die Rückfrage mit der Adresse.
     scanned?.let { login ->
         ConfirmDialog(
-            "Mit diesem Server verbinden?", "${login.url.removePrefix("https://")}\n\nGemeinsame Listen, Läden und Preise werden dorthin übertragen. Private Listen bleiben auf diesem Handy.",
+            "Mit diesem Server verbinden?", "${login.url.removePrefix("https://")}\n\nDeine Listen, Läden und Preise werden dorthin übertragen. Private Listen sieht dort nur dein Konto.",
             "Verbinden", { ui.server.scanned.value = null },
         ) {
             ui.server.scanned.value = null
@@ -173,15 +187,24 @@ fun ServerScanScreen(ui: Ui) {
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HamsternTopBar("QR-Code scannen", ui::back)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Scanner("Halte den QR-Code von der Webseite ins Bild", setOf(BarcodeReader.Format.QR_CODE), paused = done) { text ->
-                val login = LoginCode.parse(text)
+            Scanner("Halte den QR-Code ins Bild", setOf(BarcodeReader.Format.QR_CODE), paused = done) { text ->
                 if (done || text == other) return@Scanner
-                if (login == null) {
+                val account = ui.repo.preferences.server.value?.takeIf { it.refreshToken != null }
+                val login = LoginCode.parse(text)
+                val invite = InviteLink.parse(text)
+                val problem = when {
+                    invite != null && account != null && invite.url != account.url -> "Diese Einladung gehört zu einem anderen Server. Melde dich zuerst hier ab."
+                    invite != null -> null
+                    login != null && account != null -> "Du bist schon angemeldet. Eine Einladung findest du auf dem anderen Handy unter „Jemanden einladen“."
+                    login != null -> null
+                    else -> "Das ist weder eine Einladung noch ein QR-Code zum Anmelden."
+                }
+                if (problem != null) {
                     other = text
-                    ui.message("Das ist kein QR-Code zum Anmelden. Du findest ihn auf der Webseite unter „App verbinden“.")
+                    ui.message(problem)
                 } else {
                     done = true
-                    ui.server.scanned.value = login
+                    if (invite != null) ui.server.invited.value = invite else ui.server.scanned.value = login
                     ui.back()
                 }
             }
@@ -221,6 +244,8 @@ private fun Connected(ui: Ui, account: ServerAccount) {
     MainButton(if (state == ServerState.SYNCING) "Gleiche ab …" else "Jetzt abgleichen", {
         ui.run { ui.message(if (ui.server.syncNow()) "Abgeglichen" else if (ui.server.state.value == ServerState.OFFLINE) OFFLINE else ui.server.problem.orEmpty()) }
     }, Modifier.fillMaxWidth(), enabled = state != ServerState.SYNCING)
+
+    HouseholdSection(ui, account)
 
     SectionTitle("KI-Assistenten", Modifier.padding(top = 10.dp))
     Hint("Verbinde Claude einmal mit Hamstern. Danach reicht „Setz Toast und Sahne auf die Einkaufsliste“.")
@@ -269,6 +294,106 @@ private fun Connected(ui: Ui, account: ServerAccount) {
                     ui.message(OFFLINE)
                 }
                 reload++
+            }
+        }
+    }
+}
+
+/** Mehrere Konten, dieselben Listen. */
+@Composable
+private fun HouseholdSection(ui: Ui, account: ServerAccount) {
+    val context = LocalContext.current
+    var members by remember { mutableStateOf<List<Member>?>(null) }
+    var invite by remember { mutableStateOf<InviteAnswer?>(null) }
+    var question by remember { mutableStateOf<Pair<InviteLink, InvitePreview>?>(null) }
+    var leaving by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val invited by ui.server.invited.collectAsStateWithLifecycle()
+
+    suspend fun attempt(action: suspend () -> Unit) {
+        busy = true
+        error = null
+        try {
+            action()
+        } catch (e: ServerException) {
+            error = e.message
+        } catch (_: IOException) {
+            error = OFFLINE
+        }
+        busy = false
+    }
+    LaunchedEffect(account.lastSync) {
+        try {
+            members = ui.server.household().members
+        } catch (_: IOException) {
+            // Steht schon oben beim Abgleich.
+        } catch (_: ServerException) {
+            // Ein älterer Server kennt noch keine gemeinsamen Haushalte.
+        }
+    }
+    LaunchedEffect(invited) {
+        val link = invited ?: return@LaunchedEffect
+        attempt {
+            if (link.url != account.url) throw ServerException(0, "other_server", "Die Einladung gehört zu einem anderen Server.")
+            question = link to ui.server.checkInvite(link.code)
+        }
+        ui.server.invited.value = null
+    }
+
+    SectionTitle("Gemeinsamer Haushalt", Modifier.padding(top = 10.dp))
+    Hint("Teilt euch die Listen, jeder mit seinem eigenen Konto. Private Listen sieht nur, wem sie gehören.")
+    members?.takeIf { it.size > 1 }?.let { list ->
+        Panel {
+            Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                list.forEach { Text(if (it.me) "${it.name} (du)" else it.name, style = MaterialTheme.typography.titleMedium) }
+            }
+        }
+    }
+    invite?.let { current ->
+        Panel {
+            Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                QrImage(current.url, Modifier.widthIn(max = 280.dp).fillMaxWidth(), "QR-Code mit der Einladung")
+                Hint("Mit Hamstern oder der Kamera scannen lassen, oder den Link schicken. Die Einladung gilt für eine Person und bis ${time(Instant.parse(current.expiresAt))}.")
+                OutlinedButton({
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Lass uns die Einkaufslisten teilen: ${current.url}")
+                    context.startActivity(Intent.createChooser(send, "Einladung schicken"))
+                }, Modifier.fillMaxWidth()) { Text("Link schicken") }
+            }
+        }
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge) }
+    if (invite == null) OutlinedButton({ ui.run { attempt { invite = ui.server.invite() } } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Jemanden einladen") }
+    OutlinedButton({ error = null; ui.nav.navigate(Routes.SERVER_SCAN) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Einladung scannen") }
+    if ((members?.size ?: 0) > 1) TextButton({ leaving = true }, enabled = !busy) { Text("Haushalt verlassen") }
+
+    question?.let { (link, preview) ->
+        ConfirmDialog(
+            "Haushalt teilen?",
+            "${preview.from} lädt dich ein.${if (preview.members.size > 1) " Dabei sind schon ${preview.members.joinToString(" und ")}." else ""}\n\nDeine bisherigen gemeinsamen Listen kommen dazu und sind dann für alle sichtbar. Private Listen siehst weiterhin nur du.",
+            "Beitreten", { question = null },
+        ) {
+            ui.run {
+                attempt {
+                    ui.server.join(link.code)
+                    members = ui.server.household().members
+                    invite = null
+                    ui.message("Du teilst dir jetzt die Listen mit ${preview.members.joinToString(" und ")}")
+                }
+            }
+        }
+    }
+    if (leaving) {
+        ConfirmDialog(
+            "Haushalt verlassen?", "Du behältst eine Kopie der gemeinsamen Listen. Änderungen der anderen siehst du danach nicht mehr, und sie deine auch nicht.",
+            "Verlassen", { leaving = false },
+        ) {
+            ui.run {
+                attempt {
+                    ui.server.leave()
+                    members = ui.server.household().members
+                    invite = null
+                }
             }
         }
     }

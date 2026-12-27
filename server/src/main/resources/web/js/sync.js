@@ -53,8 +53,8 @@ export class Session {
     this.keep(await call('/auth/login', { method: 'POST', body: { email, password } }));
   }
 
-  async register(name, email, password, registrationCode) {
-    this.keep(await call('/auth/register', { method: 'POST', body: { name, email, password, registrationCode: registrationCode || undefined } }));
+  async register(name, email, password, registrationCode, inviteCode) {
+    this.keep(await call('/auth/register', { method: 'POST', body: { name, email, password, registrationCode: registrationCode || undefined, inviteCode: inviteCode || undefined } }));
   }
 
   async logout() {

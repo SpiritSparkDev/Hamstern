@@ -161,9 +161,9 @@ private fun InviteCode(ui: Ui, onDone: () -> Unit) {
 
 /** Immer schwarz auf weiß mit Rand, auch im Dunkelmodus. Sonst erkennen ihn manche Kameras nicht. */
 @Composable
-private fun QrImage(text: String, modifier: Modifier) {
+internal fun QrImage(text: String, modifier: Modifier, description: String = "QR-Code zum Koppeln") {
     val code = remember(text) { QrCode.encodeText(text, QrCode.Ecc.MEDIUM) }
-    Canvas(modifier.aspectRatio(1f).background(Color.White).padding(20.dp).semantics { contentDescription = "QR-Code zum Koppeln" }) {
+    Canvas(modifier.aspectRatio(1f).background(Color.White).padding(20.dp).semantics { contentDescription = description }) {
         val cell = size.width / code.size
         for (y in 0 until code.size) for (x in 0 until code.size) {
             // Etwas überlappen, damit zwischen den Kästchen keine Linien entstehen.

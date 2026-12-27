@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -19,11 +20,15 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.hamstern.HamsternApp
 import app.hamstern.MainActivity
+import app.hamstern.sync.InviteLink
+import app.hamstern.sync.RegisterBody
+import app.hamstern.sync.ServerApi
 import app.hamstern.sync.TestAssistant
 import app.hamstern.sync.loginCode
 import app.hamstern.sync.testServer
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -125,5 +130,32 @@ class ServerFlowTest {
         rule.onAllNodesWithText("Rewe").onFirst().performClick()
         for (name in listOf("Toast", "Schnittlauch", "Sahne", "Salami")) waitFor(name)
         shot("72-diktiert")
+    }
+
+    @Test fun `mit einer Einladung in den Haushalt`() {
+        assumeTrue(testServer != null)
+        val id = UUID.randomUUID()
+        val link = runBlocking {
+            val api = ServerApi(testServer!!)
+            val token = api.register(RegisterBody("Mia", "mia-$id@example.org", "geheim-genug-123", null)).accessToken
+            InviteLink.parse(api.invite(token).url)!!
+        }
+        openServer()
+        val server = ApplicationProvider.getApplicationContext<HamsternApp>().serverSync
+        server.invited.value = link
+        waitFor("Du bist in einen gemeinsamen Haushalt eingeladen")
+        type("E-Mail", "andre-$id@example.org")
+        type("Passwort", "geheim-genug-123")
+        shot("74-eingeladen")
+        tap("Konto anlegen")
+        waitFor("Haushalt teilen?")
+        shot("75-haushalt-teilen")
+        rule.onAllNodesWithText("Beitreten").onFirst().performClick()
+        waitFor("André (du)")
+        rule.waitUntilAtLeastOneExists(hasText("Jemanden einladen") and isEnabled(), 15_000)
+        tap("Jemanden einladen")
+        waitFor("Link schicken")
+        rule.onAllNodesWithText("Link schicken").onFirst().performScrollTo()
+        shot("76-haushalt")
     }
 }

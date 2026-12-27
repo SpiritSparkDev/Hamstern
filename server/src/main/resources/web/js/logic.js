@@ -77,7 +77,8 @@ export class Book {
       }
       push(table, plain);
     }
-    return { format: 'hamstern-export', version: 1, exported_at: this.stamp(), me_id: this.meId, tables };
+    // personal: Private Listen gehören zum eigenen Konto und kommen nur mit, wenn man danach fragt.
+    return { format: 'hamstern-export', version: 1, personal: true, exported_at: this.stamp(), me_id: this.meId, tables };
   }
 
   pending() {
@@ -175,6 +176,7 @@ export class Book {
   chain(id) { return this.find('chain', id); }
   person(id) { return this.find('person', id); }
   category(id) { return this.find('category', id); }
+  isPrivate(id) { return this.list(id)?.visibility === 'private'; }
   isInbox(id) { return this.list(id)?.is_inbox === true; }
   isOccasion(id) { const list = this.list(id); return !!list && !list.is_inbox && !list.default_chain_id; }
 
@@ -208,8 +210,9 @@ export class Book {
     return [...items].sort((a, b) => (position(a) - position(b) || 0) || byName(a, b));
   }
 
+  /** Die gemeinsame Liste eines Ladens. Eine private für denselben Laden zählt nicht. */
   listForChain(chainId) {
-    return this.lists.find((list) => list.default_chain_id === chainId) ?? null;
+    return this.lists.find((list) => list.default_chain_id === chainId && list.visibility === 'household') ?? null;
   }
 
   placeOf(item) {
@@ -392,10 +395,14 @@ export class Book {
 
   // --- Listen und Läden -------------------------------------------------------------------------
 
-  newList(name, chainId = null, isInbox = false) {
-    const household = this.live('household').sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+  get householdId() {
+    return this.live('household').toSorted((a, b) => (a.id < b.id ? -1 : 1))[0]?.id ?? null;
+  }
+
+  newList(name, chainId = null, isInbox = false, isPrivate = false) {
     return this.put('shopping_list', {
-      id: crypto.randomUUID(), name: name.trim(), owner_id: this.meId, visibility: 'household', is_inbox: isInbox, household_id: household?.id ?? null,
+      id: crypto.randomUUID(), name: name.trim(), owner_id: this.meId, is_inbox: isInbox,
+      visibility: isPrivate ? 'private' : 'household', household_id: isPrivate ? null : this.householdId,
       default_chain_id: chainId, created_at: this.stamp(), deleted_at: null,
     });
   }
@@ -403,6 +410,13 @@ export class Book {
   renameList(id, name) {
     const list = this.list(id);
     if (list && name.trim()) this.put('shopping_list', { ...list, name: name.trim() });
+  }
+
+  /** Privat sieht eine Liste nur das eigene Konto. War sie gemeinsam, verschwindet sie bei den anderen. */
+  setPrivate(id, isPrivate) {
+    const list = this.list(id);
+    if (!list || list.is_inbox || this.isPrivate(id) === isPrivate) return;
+    this.put('shopping_list', { ...list, visibility: isPrivate ? 'private' : 'household', household_id: isPrivate ? null : this.householdId });
   }
 
   /** Löscht eine Liste. Artikel, die es auch in einem anderen Laden geben soll, bleiben dort stehen. */
@@ -461,9 +475,11 @@ export class Book {
     const chainId = this.list(listId).default_chain_id;
     const same = this.items.filter((item) => !item.checked && normalize(item.name) === key);
     // Dasselbe bei einem anderen Laden. Anlässe zählen nicht, dort soll es getrennt bleiben.
-    const elsewhere = chainId ? same.filter((item) => item.list_id !== listId && this.list(item.list_id).default_chain_id) : [];
+    // Private Listen auch nicht: Was nur dort steht, sieht sonst niemand im Haushalt.
+    const inShops = this.isPrivate(listId) ? [] : same.filter((item) => item.list_id !== listId && !this.isPrivate(item.list_id) && this.list(item.list_id).default_chain_id);
+    const elsewhere = chainId ? inShops : [];
     const inbox = this.isInbox(listId);
-    const distributed = inbox && !evenIfElsewhere ? same.find((item) => this.list(item.list_id).default_chain_id) : null;
+    const distributed = inbox && !evenIfElsewhere ? inShops[0] : null;
     const existing = same.find((item) => item.list_id === listId) ?? distributed ?? elsewhere.find((item) => item.chain_ids.includes(chainId));
     if (existing) {
       if (quantity != null) this.put('item', { ...existing, quantity, unit });
@@ -536,7 +552,9 @@ export class Book {
     const old = this.item(id);
     if (!old) return;
     const { place: target, ...fields } = draft;
-    const product = this.keep(this.learnCategory(draft.name, draft.category_id, old));
+    // Eigene Produkte sehen alle im Haushalt, und ihr Name könnte ein Geschenk verraten.
+    const isPrivate = this.isPrivate(target.occasionId ?? old.list_id);
+    const product = this.keep(isPrivate ? this.products.exact(draft.name) : this.learnCategory(draft.name, draft.category_id, old));
     this.put('item', { ...old, ...fields, product_id: product?.id ?? null });
     this.assign(id, target);
   }

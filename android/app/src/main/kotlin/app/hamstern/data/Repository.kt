@@ -500,10 +500,15 @@ class Repository(
 
     private suspend fun add(listId: String, name: String, product: Product?, quantity: Double?, unit: String?, evenIfElsewhere: Boolean = false): AddResult = db.withTransaction {
         val key = normalize(name)
-        val chainId = dao.list(listId)?.defaultChainId
-        val inbox = dao.list(listId)?.isInbox == true
-        // Dasselbe bei einem anderen Laden (Anlässe zählen nicht, dort soll es getrennt bleiben).
-        val elsewhere = if (chainId == null && (!inbox || evenIfElsewhere)) emptyList() else dao.openItems().filter { it.listId != listId && normalize(it.name) == key && dao.list(it.listId)?.let { l -> l.deletedAt == null && l.defaultChainId != null } == true }
+        val target = dao.list(listId)
+        val chainId = target?.defaultChainId
+        val inbox = target?.isInbox == true
+        // Dasselbe bei einem anderen Laden. Anlässe zählen nicht, dort soll es getrennt bleiben, und private Listen auch
+        // nicht: Was nur dort steht, sieht sonst niemand im Haushalt.
+        val elsewhere = if (target?.visibility == Visibility.PRIVATE || chainId == null && (!inbox || evenIfElsewhere)) emptyList() else dao.openItems().filter {
+            it.listId != listId && normalize(it.name) == key &&
+                dao.list(it.listId)?.let { l -> l.deletedAt == null && l.defaultChainId != null && l.visibility != Visibility.PRIVATE } == true
+        }
         val existing = dao.itemsOf(listId).firstOrNull { !it.checked && normalize(it.name) == key } ?: elsewhere.firstOrNull { inbox || chainId in dao.chainsOf(it.id) }
         if (existing != null) {
             if (quantity != null) dao.put(existing.copy(quantity = quantity, unit = unit, updatedAt = now()))
@@ -906,6 +911,10 @@ class Repository(
     suspend fun exportShared(): String = transfer.exportShared(preferences.meId.value)
 
     suspend fun sharedFingerprint(): String = transfer.sharedFingerprint()
+
+    suspend fun exportForServer(): String = transfer.exportForServer(preferences.meId.value)
+
+    suspend fun serverFingerprint(): String = transfer.serverFingerprint()
 
     /** Übernimmt die Daten eines anderen Geräts. Gibt zurück, wem es gehört. */
     suspend fun mergeShared(text: String): Person? {

@@ -18,7 +18,9 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
   mit Erkennung gestohlener Tokens
 - App per QR-Code anmelden: Die Webseite zeigt ihn unter „App verbinden“, Adresse und Passwort muss man am Handy nicht eintippen
 - Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
-- Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
+- Abgleich mit der App: gleiche Listen auf allen Handys, von überall
+- Gemeinsamer Haushalt: mehrere Konten teilen sich die Listen, Einladung per QR-Code oder Link
+- Private Listen gleichen sich nur mit dem eigenen Konto ab. Die anderen im Haushalt und Assistenten sehen sie nicht
 - Webseite für den PC unter der eigenen Domain: eintragen, mit einem Klick auf Läden und Listen verteilen, nach Abteilungen sortiert abhaken, mit demselben Konto wie die App
 - Neue Artikel ohne genannten Laden kommen von selbst in alle Läden, die sie laut Sortiment führen, egal ob über Webseite, App oder Assistent
 - Sortiment je Laden auf der Webseite: nach Abteilungen, durchsuchbar, ein Tipp setzt das Produkt auf die Liste. Die Namen stammen
@@ -102,6 +104,16 @@ Für ChatGPT und Gemini bleibt sonst der Weg über „Teilen“ in der App des A
 Der Assistent öffnet eine Seite des eigenen Servers, auf der man mit E-Mail und Passwort zustimmt. Er sieht nur die
 gemeinsamen Listen. Trennen geht jederzeit in der App. Eine Firewall muss Aufrufe der Assistenten durchlassen, Claude
 kommt aus `160.79.104.0/21`.
+
+## Zu zweit oder mit der Familie
+
+1. Auf der Webseite unter „Haushalt“ oder in der App unter Einstellungen > Server und Assistenten auf „Jemanden einladen“ tippen.
+2. Die andere Person scannt den QR-Code mit der Handykamera oder in der App, oder bekommt den Link geschickt. Sie legt sich
+   ein eigenes Konto an (ohne Registrierungscode) und bestätigt.
+
+Eine Einladung gilt sieben Tage und für eine Person, eine neue ersetzt die alte. Beim Beitreten kommen die bisherigen
+gemeinsamen Listen beider Seiten zusammen. Wer den Haushalt verlässt, behält eine Kopie davon. Private Listen liegen unverschlüsselt in
+der Datenbank: Wer den Server betreibt, könnte sie dort lesen.
 
 ## Lokal entwickeln
 

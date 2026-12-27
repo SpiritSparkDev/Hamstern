@@ -201,7 +201,7 @@ private fun serverNote(account: ServerAccount?): String = when {
 }
 
 private fun backupNote(on: Boolean, state: BackupState, server: Boolean): String {
-    val base = if (server) "Deine gemeinsamen Listen liegen auch auf deinem Server, private nur auf diesem Handy. " else "Deine Daten liegen nur auf deinen eigenen Geräten. "
+    val base = if (server) "Deine Listen liegen auch auf deinem Server, private sieht dort nur dein Konto. " else "Deine Daten liegen nur auf deinen eigenen Geräten. "
     val last = state.lastAt?.let { "Letzte automatische Sicherung: ${BACKUP_TIME.format(it.atZone(ZoneId.systemDefault()))}, $BACKUP_PLACE." }
     return base + when {
         !on -> "Die automatische Sicherung ist aus. Speichere ab und zu selbst eine."

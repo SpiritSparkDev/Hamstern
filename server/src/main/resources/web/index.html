@@ -20,7 +20,7 @@
     <label data-register hidden>Name <input name="name" maxlength="80" autocomplete="name"></label>
     <label>E-Mail <input name="email" type="email" autocomplete="username" required></label>
     <label>Passwort <input name="password" type="password" autocomplete="current-password" required></label>
-    <label data-register hidden>Registrierungscode <input name="code" autocomplete="off" autocapitalize="none"></label>
+    <label data-register data-code hidden>Registrierungscode <input name="code" autocomplete="off" autocapitalize="none"></label>
     <p id="login-error" class="error" role="alert"></p>
     <button class="main" type="submit">Anmelden</button>
     <button class="plain" type="button" id="login-switch">Neues Konto anlegen</button>
@@ -35,6 +35,7 @@
     </div>
     <nav id="nav" class="nav" aria-label="Listen"></nav>
     <div class="side-foot">
+      <button id="household" class="nav-row" aria-label="Haushalt"><svg class="icon" aria-hidden="true"><use href="img/icons.svg#users"/></svg><span>Haushalt</span></button>
       <button id="connect" class="nav-row"><svg class="icon" aria-hidden="true"><use href="img/icons.svg#qrcode"/></svg><span>App verbinden</span></button>
       <button id="logout" class="nav-row" aria-label="Abmelden"><svg class="icon" aria-hidden="true"><use href="img/icons.svg#logout"/></svg><span>Abmelden</span></button>
       <span id="status" class="status" role="status"></span>

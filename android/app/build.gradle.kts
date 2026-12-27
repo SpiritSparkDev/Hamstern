@@ -18,8 +18,8 @@ android {
         applicationId = "app.hamstern"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.9.0"
+        versionCode = 14
+        versionName = "0.10.1"
     }
 
     signingConfigs {
