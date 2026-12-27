@@ -1,5 +1,6 @@
 package app.hamstern.ui
 
+import app.hamstern.data.Feature
 import android.content.Context
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -62,6 +63,7 @@ class ShoppingFlowTest {
     }
 
     @Test fun `ein Einkauf mit Laufweg`() {
+        (rule.activity.application as HamsternApp).repository.preferences.setFeatures(listOf(Feature.AUTO_SHOPS), false)
         waitFor("Wie heißt du?")
         shot("01-willkommen")
         type("Wie heißt du?", "André")

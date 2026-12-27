@@ -92,7 +92,7 @@ fun HomeScreen(ui: Ui, data: AppData) {
                 }
                 if (data.undistributed.isEmpty()) {
                     Text(
-                        if (data.openItems.isEmpty()) "Tippe unten alles ein, was du brauchst. Danach verteilst du es auf die Läden." else "Alles verteilt. Was für welchen Laden ansteht, siehst du unter „Läden“.",
+                        if (data.openItems.isEmpty()) (if (Feature.AUTO_SHOPS in data) "Tippe unten alles ein, was du brauchst. Es kommt gleich in alle Läden, die es führen." else "Tippe unten alles ein, was du brauchst. Danach verteilst du es auf die Läden.") else "Alles verteilt. Was für welchen Laden ansteht, siehst du unter „Läden“.",
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {

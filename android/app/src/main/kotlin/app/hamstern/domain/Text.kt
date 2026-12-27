@@ -124,3 +124,12 @@ fun splitEntries(input: String): List<String> = input.split(SEPARATORS).map { it
 
 /** Der Teil, an dem gerade geschrieben wird. */
 fun lastEntry(input: String): String = input.substring(SEPARATORS.findAll(input).lastOrNull()?.range?.last?.plus(1) ?: 0)
+
+/**
+ * Unter welchen Vergleichsformen ein Artikel im Sortiment stehen kann, wenn er dort nicht genau so heißt: laut [aliases]
+ * ("Klopapier" ist Toilettenpapier), sonst als Einzahl oder Mehrzahl. Gleich in js/text.js der Webseite und Text.kt des Servers.
+ */
+fun otherNames(key: String, aliases: Map<String, List<String>>): List<String> = aliases[key] ?: run {
+    val ends = listOf("n", "en", "e", "s")
+    (ends.map { key + it } + ends.filter(key::endsWith).map(key::removeSuffix)).filter { minOf(it.length, key.length) >= 4 }
+}

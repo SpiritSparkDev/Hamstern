@@ -2,6 +2,7 @@ package app.hamstern.server
 
 import app.hamstern.server.api.TokenResponse
 import app.hamstern.server.assistants.AssistantsResponse
+import app.hamstern.server.assistants.START_ASSORTMENTS
 import app.hamstern.server.assistants.START_PRODUCTS
 import app.hamstern.server.assistants.isAllowedRedirect
 import app.hamstern.server.db.exec
@@ -306,5 +307,39 @@ class AssistantTest {
         assertTrue(client.openItems(account).any { it.text("name") == "Käse" && it.text("list_id") == phone.inbox })
         assertTrue(client.tool(token, "add_items", """{"items":[{"name":"Eier","quantity":-1}]}""").second)
         assertTrue(client.tool(token, "add_items", """{"items":[]}""").second)
+    }
+
+    @Test
+    fun `without a shop an item goes to every shop that carries it`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        // Dieselben Kennungen wie im Startkatalog, dazu ein Laden, von dem nichts bekannt ist.
+        val chains = START_ASSORTMENTS.byChain.keys.map { it.toString() }
+        val own = TestPhone.id()
+        val names = chains.associateWith { "Kette ${it.take(4)}" }
+        client.sync(account, phone.export(phone.tables + ("chain" to phone.tables.getValue("chain") + names.map { (id, name) -> phone.chain(id, name) } + phone.chain(own, "Hofladen")))).tables()
+        suspend fun shopsOf(name: String): Set<String?> {
+            val tables = client.sync(account, phone.export()).tables()
+            val item = tables.rows("item").single { it.text("name") == name && it.text("deleted_at") == null }
+            return tables.rows("item_chain").filter { it.text("item_id") == item.text("id") }.map { it.text("chain_id") }.toSet()
+        }
+
+        client.tool(token, "add_items", """{"items":[{"name":"Milch"},{"name":"Klopapier"},{"name":"Tomate"},{"name":"Omas Kompott"}]}""")
+        for (name in listOf("Milch", "Klopapier", "Tomate")) assertEquals(chains.toSet<String?>(), shopsOf(name), name)
+        assertEquals(1, client.openItems(account).count { it.text("name") == "Milch" })
+        assertTrue(client.openItems(account).none { it.text("name") == "Milch" && it.text("list_id") == phone.inbox })
+        assertEquals(phone.inbox, client.openItems(account).single { it.text("name") == "Omas Kompott" }.text("list_id"))
+
+        // Mit Laden nur dorthin, und danach ist bekannt, dass es ihn dort gibt.
+        client.tool(token, "add_items", """{"list":"Hofladen","items":[{"name":"Butter"}]}""")
+        assertEquals(setOf<String?>(own), shopsOf("Butter"))
+        client.tool(token, "add_items", """{"list":"Party","items":[{"name":"Butter"}]}""")
+        assertTrue(client.openItems(account).any { it.text("name") == "Butter" && it.text("list_id") == phone.party })
+
+        // Aus einem Laden nehmen lässt ihn in den anderen stehen, auch wenn seine eigene Liste gemeint war.
+        for (id in chains.dropLast(1)) assertContains(client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[id]}"}""").first, "steht weiter auf")
+        assertEquals(setOf<String?>(chains.last()), shopsOf("Milch"))
+        client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[chains.last()]}"}""")
+        assertTrue(client.openItems(account).none { it.text("name") == "Milch" })
     }
 }

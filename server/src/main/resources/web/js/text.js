@@ -85,6 +85,17 @@ export const splitEntries = (input) => input.split(SEPARATORS).map((part) => par
 /** Der Teil, an dem gerade geschrieben wird. */
 export const lastEntry = (input) => input.split(SEPARATORS).at(-1);
 
+/**
+ * Unter welchen Vergleichsformen ein Artikel im Sortiment stehen kann, wenn er dort nicht genau so heißt: laut `aliases`
+ * ("Klopapier" ist Toilettenpapier), sonst als Einzahl oder Mehrzahl. Gleich in Text.kt des Servers und der App.
+ */
+export function otherNames(key, aliases) {
+  if (aliases.has(key)) return aliases.get(key);
+  const ends = ['n', 'en', 'e', 's'];
+  return [...ends.map((end) => key + end), ...ends.filter((end) => key.endsWith(end)).map((end) => key.slice(0, -end.length))]
+    .filter((other) => Math.min(other.length, key.length) >= 4);
+}
+
 /** "Rewe, Lidl und Edeka" */
 export const joinNames = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} und ${names.at(-1)}`);
 
