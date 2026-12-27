@@ -159,6 +159,30 @@ legend { padding: 0 0 6px; font-weight: 600; }
 .items.panel, .bought.panel { padding-top: 4px; padding-bottom: 4px; }
 .bought.panel { margin-top: 24px; }
 
+/* --- Zwei Blätter je Laden: Einkaufsliste und Sortiment --- */
+
+.tabs { display: flex; gap: 4px; margin-bottom: 16px; padding: 4px; border-radius: var(--radius); background: var(--surface-high); }
+.tabs button { flex: 1; color: var(--muted); }
+.tabs button[aria-pressed=true] { background: var(--surface); color: var(--text); }
+.note { margin-bottom: 16px; padding: 0 4px; font-size: 0.93rem; }
+.areas { display: grid; gap: 8px; }
+.panel.area { padding: 0; }
+.area-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 8px 14px; border-radius: var(--radius); text-align: left; }
+.area-head:disabled { opacity: 1; }
+.area-head:not(:disabled):hover { background: var(--surface-high); }
+.area-name { flex: 1; min-width: 0; }
+.area-head > .icon { flex: none; color: var(--muted); }
+.area-head[aria-expanded=true] > .icon { transform: rotate(90deg); }
+.noted { padding: 2px 8px; border-radius: 8px; background: var(--soft); color: var(--on-soft); font-size: 0.85rem; }
+.area-body { display: grid; gap: 16px; padding: 6px 14px 16px; }
+.area-body h4 { margin: 0; padding-bottom: 8px; color: var(--muted); font-size: 0.9rem; font-weight: 600; }
+.chip.product { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 8px; border: 1px solid var(--line); font-weight: 600; text-align: left; }
+.chip.product .icon { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.chip.product:hover { border-color: var(--outline); }
+.chip.product.assumed { border: 1px dashed var(--outline); color: var(--muted); }
+.chip.product[aria-pressed=true] { border: 1px solid var(--corn); color: var(--ink); }
+.chip.product[aria-pressed=true] .icon { color: inherit; }
+
 /* --- Eintragen --- */
 
 .entry { position: relative; display: flex; gap: 8px; align-items: center; }

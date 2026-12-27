@@ -20,6 +20,8 @@ Laufweg jeder Filiale. Alle Daten liegen auf dem eigenen Server, ohne Google-Die
 - Optionaler Registrierungscode, damit sich nur Familie und Freunde anmelden können
 - Abgleich mit der App: gleiche Listen auf allen Handys mit demselben Konto, von überall. Private Listen bleiben auf dem Handy
 - Webseite für den PC unter der eigenen Domain: eintragen, mit einem Klick auf Läden und Listen verteilen, nach Abteilungen sortiert abhaken, mit demselben Konto wie die App
+- Sortiment je Laden auf der Webseite: nach Abteilungen, durchsuchbar, ein Tipp setzt das Produkt auf die Liste. Die Namen stammen
+  aus einer einmaligen Durchsicht der Händler-Webseiten (Dezember 2026), ohne Marken, Preise und Mengen
 - Anbindung für KI-Assistenten: „Setz Toast und Sahne auf die Einkaufsliste“ (MCP mit OAuth 2.1)
 - Profilfotos werden neu kodiert (entfernt EXIF/GPS) und auf 512 px verkleinert
 - Rate-Limit auf Anmelde-Endpunkten, Health-Check unter `/health`

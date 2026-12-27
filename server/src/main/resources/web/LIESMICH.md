@@ -11,7 +11,8 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `js/app.js`, `js/parts.js`, `js/dom.js` | Oberfläche: Übersicht, Listen, Seitenleiste, Fenster |
 | `js/connect.js` | QR-Code, mit dem sich die App anmeldet |
 | `js/sync.js` | Anmeldung und Abgleich mit dem Server |
-| `catalog.json` | Startkatalog für neue Konten |
+| `catalog.json` | Startkatalog: Kategorien, Läden und rund 1.900 Produkte |
+| `sortiment.json` | Was es in welchem Laden gibt. `found` steht auf seiner Webseite, `assumed` ist angenommen, `note` erscheint über der Liste |
 | `img/` | Hamster und Symbole |
 
 - **Zurück zum Original:** Datei löschen. Es gilt sofort die mitgelieferte Fassung, nach einem Neustart liegt sie wieder hier.

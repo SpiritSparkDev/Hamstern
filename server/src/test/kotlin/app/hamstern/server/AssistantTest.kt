@@ -2,6 +2,7 @@ package app.hamstern.server
 
 import app.hamstern.server.api.TokenResponse
 import app.hamstern.server.assistants.AssistantsResponse
+import app.hamstern.server.assistants.START_PRODUCTS
 import app.hamstern.server.assistants.isAllowedRedirect
 import app.hamstern.server.db.exec
 import io.ktor.client.HttpClient
@@ -253,6 +254,20 @@ class AssistantTest {
 
         assertContains(client.tool(token, "remove_items", """{"names":["salami","Zimt"]}""").first, "„Zimt“ steht auf keiner Liste")
         assertEquals(setOf("Toast", "Schnittlauch", "Sahne"), client.openItems(account).map { it.text("name") }.toSet())
+    }
+
+    @Test
+    fun `knows the start catalog without the household storing it`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        val oils = START_PRODUCTS.single { it.name == "Kürbiskernöl" }.categoryId.toString()
+        client.sync(account, phone.export(phone.tables + ("category" to phone.tables.getValue("category") + phone.category(oils, phone.food, 2, "Öl")))).tables()
+
+        client.tool(token, "add_items", """{"items":[{"name":"Kürbiskernöl"},{"name":"Zahnpasta"}]}""")
+        val items = client.openItems(account).associateBy { it.text("name") }
+        assertEquals(oils, items.getValue("Kürbiskernöl").text("category_id"))
+        assertNull(items.getValue("Kürbiskernöl").text("product_id"), "ein Artikel darf nicht auf etwas verweisen, das der Haushalt nicht hat")
+        assertNull(items.getValue("Zahnpasta").text("category_id"), "Kategorien, die der Haushalt nicht hat, bleiben außen vor")
     }
 
     @Test

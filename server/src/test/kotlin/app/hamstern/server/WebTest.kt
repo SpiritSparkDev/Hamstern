@@ -74,6 +74,6 @@ class WebTest {
     @Test
     fun `everything the page needs is included`() {
         val files = WebFolder.bundledFiles()
-        assertTrue(files.keys.containsAll(listOf("index.html", "css/hamstern.css", "js/app.js", "js/logic.js", "catalog.json", "img/icons.svg", "LIESMICH.md")), files.keys.toString())
+        assertTrue(files.keys.containsAll(listOf("index.html", "css/hamstern.css", "js/app.js", "js/logic.js", "catalog.json", "sortiment.json", "img/icons.svg", "LIESMICH.md")), files.keys.toString())
     }
 }

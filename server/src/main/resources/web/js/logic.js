@@ -39,6 +39,7 @@ export class Book {
     this.meId = null;
     this.touched = null;
     this.version = 0;
+    this.catalog = null;
   }
 
   // --- Laden und Übertragen ---------------------------------------------------------------------
@@ -151,7 +152,8 @@ export class Book {
     return this.cached('products', () => {
       const usage = new Map();
       for (const item of this.items) usage.set(normalize(item.name), (usage.get(normalize(item.name)) ?? 0) + 1);
-      return new ProductIndex(this.live('product'), usage);
+      const start = this.catalog?.product.filter((row) => !this.rows.product.has(row.id)) ?? [];
+      return new ProductIndex([...this.live('product'), ...start], usage);
     });
   }
 
@@ -260,6 +262,47 @@ export class Book {
     return groups;
   }
 
+  /**
+   * Was es in einem Laden gibt, nach Bereich und Kategorie: [{ area, count, open, groups: [{ category, products }] }].
+   * `data` ist sein Eintrag aus sortiment.json. Ohne ihn zählt alles aus den Bereichen des Ladens als angenommen. Dazu kommt,
+   * was dort schon notiert oder gekauft wurde. Ein Produkt: { name, category_id, assumed, item }, item = steht dort gerade offen.
+   */
+  assortment(chainId, data) {
+    const found = new Map();
+    const add = (name, assumed, categoryId) => {
+      const key = normalize(name);
+      if (!found.has(key)) found.set(key, { name, assumed, category_id: this.products.exact(name)?.category_id ?? categoryId ?? null, item: null });
+      return found.get(key);
+    };
+    if (data) {
+      data.found.forEach((name) => add(name, false));
+      data.assumed.forEach((name) => add(name, true));
+    } else {
+      const areas = new Set(this.chain(chainId)?.category_ids);
+      for (const product of this.catalog?.product ?? []) if (areas.has(this.area(product.category_id)?.id)) add(product.name, true);
+    }
+    for (const item of this.items) {
+      if (!item.chain_ids.includes(chainId) && this.list(item.list_id).default_chain_id !== chainId) continue;
+      const product = add(item.name, false, item.category_id);
+      product.assumed = false;
+      if (!item.checked) product.item = item;
+    }
+    const order = (category) => category?.position ?? Infinity;
+    const groupBy = (rows, of) => [...Map.groupBy(rows, of)].sort(([a], [b]) => (order(a) - order(b) || 0));
+    return groupBy(found.values(), (product) => this.area(product.category_id) ?? null).map(([area, products]) => ({
+      area, count: products.length, open: products.filter((product) => product.item).length,
+      groups: groupBy(products, (product) => this.category(product.category_id)).map(([category, rows]) => ({ category, products: rows.sort(byName) })),
+    }));
+  }
+
+  /** Nimmt einen Artikel aus einem Laden. In anderen Läden und bei seinem Anlass bleibt er stehen. */
+  removeFromShop(id, chainId) {
+    const { occasionId, chainIds } = this.placeOf(this.item(id));
+    const rest = place(occasionId, chainIds.filter((other) => other !== chainId));
+    if (isEmptyPlace(rest)) this.deleteItem(id);
+    else this.assign(id, rest);
+  }
+
   /** In den letzten zwölf Stunden abgehakt, gehört also noch zu diesem Einkauf. */
   justBought(items) {
     return items.filter((item) => item.checked && this.now() - time(item.checked_at) < HALF_DAY);
@@ -267,11 +310,39 @@ export class Book {
 
   // --- Anfangen ---------------------------------------------------------------------------------
 
-  /** Ohne Handy beginnen: Startkatalog, Haushalt und Topf anlegen. Kommt später eine App dazu, legt sie Doppeltes zusammen. */
+  /**
+   * Der Startkatalog. Seine Produkte stehen zur Auswahl, ohne in den eigenen Daten zu liegen: Dorthin kommt eines erst,
+   * wenn es auf einer Liste steht. Sonst müsste jedes Gerät bei jedem Abgleich alle übertragen.
+   */
+  useCatalog(catalog) {
+    this.catalog = catalog;
+    this.version++;
+  }
+
+  /**
+   * Bringt neue Kategorien des Startkatalogs in einen vorhandenen Bestand, einmal nach dem Anmelden. Gelöschtes bleibt
+   * gelöscht. Antwort: Kam etwas dazu?
+   */
+  addCategories() {
+    if (!this.catalog || this.completed) return false;
+    this.completed = true;
+    const missing = this.catalog.category.filter((row) => !this.rows.category.has(row.id) && (!row.parent_id || this.category(row.parent_id)));
+    missing.forEach((row) => this.putRaw('category', row));
+    return missing.length > 0;
+  }
+
+  /** Übernimmt ein Produkt aus dem Startkatalog in die eigenen Daten, damit ein Artikel darauf verweisen darf. */
+  keep(product) {
+    if (product && !this.rows.product.has(product.id)) this.putRaw('product', product);
+    return product;
+  }
+
+  /** Ohne Handy beginnen: Kategorien, Läden, Haushalt und Topf anlegen. Kommt später eine App dazu, legt sie Doppeltes zusammen. */
   prepare(catalog) {
+    if (catalog) this.useCatalog(catalog);
     if (this.rows.category.size === 0 && catalog) {
       const chains = catalog.chain.map((chain) => ({ ...chain, category_ids: catalog.chain_category.filter((c) => c.chain_id === chain.id).map((c) => c.category_id) }));
-      for (const [table, rows] of [['category', catalog.category], ['chain', chains], ['product', catalog.product]]) {
+      for (const [table, rows] of [['category', catalog.category], ['chain', chains]]) {
         rows.filter((row) => !this.rows[table].has(row.id)).forEach((row) => this.putRaw(table, row));
       }
     }
@@ -366,10 +437,11 @@ export class Book {
       return { kind: 'joined', id: item.id, name: item.name };
     }
     const product = this.products.guess(name);
+    // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
+    const known = product && normalize(product.name) === key ? this.keep(product) : null;
     const item = this.put('item', {
       id: crypto.randomUUID(), list_id: listId, name, quantity, unit, category_id: product?.category_id ?? null, note: null, url: null,
-      // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
-      product_id: product && normalize(product.name) === key ? product.id : null,
+      product_id: known?.id ?? null,
       only_at_chain: false, added_by: this.meId, checked: false, checked_by: null, checked_at: null, checked_store_id: null, checked_chain_id: null,
       created_at: this.stamp(), deleted_at: null, chain_ids: chainId ? [chainId] : [], requesters: [],
     });
@@ -423,7 +495,7 @@ export class Book {
     const old = this.item(id);
     if (!old) return;
     const { place: target, ...fields } = draft;
-    const product = this.learnCategory(draft.name, draft.category_id, old);
+    const product = this.keep(this.learnCategory(draft.name, draft.category_id, old));
     this.put('item', { ...old, ...fields, product_id: product?.id ?? null });
     this.assign(id, target);
   }

@@ -93,7 +93,7 @@ class ShoppingFlowTest {
         listOf("2x Hafermilch" to "Hafermilch", "Äpfel" to "Äpfel", "500g Mehl" to "Mehl", "Brot" to "Brot").forEach { (t, e) -> add(t, e, HOME) }
         listOf("Tiefkühlpizza", "Ladekabel", "Rewe Bio Joghurt").forEach { add(it, it, HOME) }
         type(HOME, "toma")
-        waitFor("Gehackte Tomaten")
+        waitFor("Tomatensauce")
         shot("05-vorschlaege")
         rule.onNode(hasSetTextAction()).performTextClearance()
         shot("06-topf")
