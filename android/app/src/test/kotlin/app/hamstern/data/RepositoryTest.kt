@@ -62,7 +62,7 @@ class RepositoryTest {
         withTimeout(10_000) { data.first { it != null && condition(it) }!! }
 
     private suspend fun newList(name: String = "Wocheneinkauf", chain: String? = null): String {
-        repo.state { it.tree.mids.isNotEmpty() && it.chains.size == 5 && it.products.exact("Milch") != null }
+        repo.state { it.tree.mids.isNotEmpty() && it.chains.size == Catalog.chains.size && it.products.exact("Milch") != null }
         return repo.saveList(null, name, chain?.let(Catalog::chainId), private = false)
     }
 

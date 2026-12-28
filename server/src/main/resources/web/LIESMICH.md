@@ -12,7 +12,7 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `js/household.js` | Gemeinsamer Haushalt: einladen, beitreten, verlassen |
 | `js/connect.js` | QR-Code, mit dem sich die App anmeldet |
 | `js/sync.js` | Anmeldung und Abgleich mit dem Server |
-| `catalog.json` | Startkatalog: Kategorien, Läden und rund 1.900 Produkte |
+| `catalog.json` | Startkatalog: Kategorien, Läden und rund 2.200 Produkte |
 | `sortiment.json` | Was es in welchem Laden gibt. `found` steht auf seiner Webseite, `assumed` ist angenommen, `note` erscheint über der Liste. Danach verteilen sich neue Artikel. `aliases` sind andere Wörter für Produkte (Klopapier) |
 | `img/` | Hamster und Symbole |
 

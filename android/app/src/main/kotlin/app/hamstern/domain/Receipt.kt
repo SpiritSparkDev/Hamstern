@@ -40,7 +40,7 @@ private val SKIP_WORDS = listOf("zwischensumme", "mwst", "steuer", "netto umsatz
 private val DEPOSIT_WORDS = listOf("pfand", "leergut", "einweg", "mehrweg")
 private val DISCOUNT_WORDS = listOf("rabatt", "nachlass", "preisvorteil", "coupon", "ersparnis", "aktion", "gutschein", "lidl plus")
 
-private val CHAIN_NAMES = listOf("Rewe", "Edeka", "Lidl", "Globus", "Netto")
+private val CHAIN_NAMES = listOf("Rewe", "Edeka", "Lidl", "Globus", "Netto", "Rossmann", "dm")
 
 /**
  * Liest den Text eines deutschen Kassenzettels. Die Ketten drucken verschieden, gemeinsam ist: Artikelname links, Betrag
@@ -156,7 +156,14 @@ private fun chainIn(text: String): String? {
     val words = normalize(text).split(' ')
     // "Netto" steht als Wort für den Nettobetrag auf jedem Zettel, deshalb nur mit Zusatz oder ganz oben.
     val top = normalize(text.lines().filter { it.isNotBlank() }.take(4).joinToString(" ")).split(' ')
-    return CHAIN_NAMES.firstOrNull { name -> normalize(name).let { if (it == "netto") it in top || "netto marken" in normalize(text) else it in words } }
+    return CHAIN_NAMES.firstOrNull { name ->
+        when (val key = normalize(name)) {
+            "netto" -> key in top || "netto marken" in normalize(text)
+            // Zwei Buchstaben entstehen bei der Texterkennung auch aus Versehen.
+            "dm" -> key in top || "dm drogerie" in normalize(text)
+            else -> key in words
+        }
+    }
 }
 
 /** Eine Zeile zum Prüfen, bevor Preise gespeichert werden. */

@@ -38,7 +38,7 @@ test('reads quantities like the app', () => {
 
 test('a new account starts with catalog, household and inbox', () => {
   assert.equal(book.needsStart, false);
-  assert.deepEqual(book.chains.map((c) => c.name), ['Edeka', 'Globus', 'Lidl', 'Netto', 'Rewe']);
+  assert.deepEqual(book.chains.map((c) => c.name), ['dm', 'Edeka', 'Globus', 'Lidl', 'Netto', 'Rewe', 'Rossmann']);
   const { tables } = book.export();
   assert.equal(tables.category[0].updated_at, catalog.category[0].updated_at);
   assert.equal(tables.chain_category.length, catalog.chain_category.length);
@@ -69,12 +69,27 @@ test('an existing account gets new categories once, but not what was deleted', (
   const tables = { category: catalog.category.filter((row) => row !== missing).map((row) => (row === gone ? { ...row, deleted_at: row.updated_at } : row)) };
   book = new Book(() => (clock += 1000));
   book.load({ me_id: null, tables });
-  assert.equal(book.addCategories(), false);
+  assert.equal(book.addStartData(), false);
   book.useCatalog(catalog);
-  assert.equal(book.addCategories(), true);
+  assert.equal(book.addStartData(), true);
   assert.deepEqual(book.export().tables.category, [missing]);
   assert.equal(book.category(gone.id), null);
-  assert.equal(book.addCategories(), false);
+  assert.equal(book.addStartData(), false);
+});
+
+test('an existing account gets new shops, but keeps deleted ones deleted and its own of the same name', () => {
+  const [dm, rossmann, lidl] = ['dm', 'Rossmann', 'Lidl'].map((name) => catalog.chain.find((row) => row.name === name));
+  const own = { ...dm, id: crypto.randomUUID(), name: 'DM', created_by: null };
+  const others = catalog.chain.filter((row) => ![dm, rossmann, lidl].includes(row));
+  book = new Book(() => (clock += 1000));
+  book.load({ me_id: null, tables: { category: catalog.category, chain: [...others, own, { ...lidl, deleted_at: lidl.updated_at }] } });
+  book.useCatalog(catalog);
+  assert.equal(book.addStartData(), true);
+  const { tables } = book.export();
+  assert.deepEqual(tables.chain.map((row) => row.name), ['Rossmann']);
+  assert.deepEqual(tables.chain_category, catalog.chain_category.filter((row) => row.chain_id === rossmann.id));
+  assert.deepEqual([book.chain(own.id).name, book.chain(lidl.id)], ['DM', null]);
+  assert.equal(book.addStartData(), false);
 });
 
 test('the assortment only names known products of known shops', () => {
@@ -299,6 +314,7 @@ test('the real assortment covers everyday things', () => {
   book.useAssortment(assortment);
   assert.equal(book.quickAdd(book.inbox.id, 'Milch').shops, 'Edeka, Globus, Lidl, Netto und Rewe');
   for (const name of ['Banane', 'Gurken', 'Avocados', 'Zwiebel', 'Ei', 'Klopapier', 'Toast', 'Wein']) assert.ok(book.carriers(name).length > 2, name);
+  assert.equal(book.describe(place(null, book.carriers('Wimpernserum'))), 'dm und Rossmann');
   assert.deepEqual(book.carriers('Omas Kompott'), []);
   // Andere Wörter führen zu bekannten Produkten und sind nicht selbst welche.
   assert.deepEqual(Object.values(assortment.aliases).flat().filter((name) => !book.products.exact(name)), []);

@@ -83,6 +83,13 @@ class ReceiptTest {
         assertEquals("Netto", receipt.chainName)
     }
 
+    @Test fun `Drogerien am Kopf des Zettels erkennen`() {
+        fun chain(text: String) = parseReceipt(text).chainName
+        assertEquals("dm", chain("dm-drogerie markt\nMusterstadt\nZAHNPASTA 0,95 1\nSUMME EUR 0,95"))
+        assertEquals("Rossmann", chain("ROSSMANN\nMein Drogeriemarkt\nZAHNPASTA 0,95 A\nSUMME EUR 0,95"))
+        assertEquals("zwei Buchstaben mitten im Text zählen nicht", null, chain("Kiosk\nMusterstadt\nHauptstr. 1\nBon 7\nKEKSE DM 0,95 A\nSUMME EUR 0,95"))
+    }
+
     /** Echte Ausgabe von Tesseract 5.5 mit den Einstellungen der App, auf einem schiefen, unscharfen, halb verschatteten Testbild. */
     @Test fun `Text aus der Texterkennung`() {
         val receipt = parseReceipt(javaClass.getResource("/bon-ocr.txt")!!.readText())

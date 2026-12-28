@@ -325,7 +325,11 @@ class AssistantTest {
         }
 
         client.tool(token, "add_items", """{"items":[{"name":"Milch"},{"name":"Klopapier"},{"name":"Tomate"},{"name":"Omas Kompott"}]}""")
-        for (name in listOf("Milch", "Klopapier", "Tomate")) assertEquals(chains.toSet<String?>(), shopsOf(name), name)
+        val drugstores = START_ASSORTMENTS.carriers("Wimpernserum").map { it.toString() }.toSet()
+        assertEquals(2, drugstores.size)
+        assertEquals(chains.toSet<String?>(), shopsOf("Klopapier"))
+        val grocers = chains - drugstores
+        for (name in listOf("Milch", "Tomate")) assertEquals(grocers.toSet<String?>(), shopsOf(name), name)
         assertEquals(1, client.openItems(account).count { it.text("name") == "Milch" })
         assertTrue(client.openItems(account).none { it.text("name") == "Milch" && it.text("list_id") == phone.inbox })
         assertEquals(phone.inbox, client.openItems(account).single { it.text("name") == "Omas Kompott" }.text("list_id"))
@@ -337,9 +341,9 @@ class AssistantTest {
         assertTrue(client.openItems(account).any { it.text("name") == "Butter" && it.text("list_id") == phone.party })
 
         // Aus einem Laden nehmen lässt ihn in den anderen stehen, auch wenn seine eigene Liste gemeint war.
-        for (id in chains.dropLast(1)) assertContains(client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[id]}"}""").first, "steht weiter auf")
-        assertEquals(setOf<String?>(chains.last()), shopsOf("Milch"))
-        client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[chains.last()]}"}""")
+        for (id in grocers.dropLast(1)) assertContains(client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[id]}"}""").first, "steht weiter auf")
+        assertEquals(setOf<String?>(grocers.last()), shopsOf("Milch"))
+        client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[grocers.last()]}"}""")
         assertTrue(client.openItems(account).none { it.text("name") == "Milch" })
     }
 }

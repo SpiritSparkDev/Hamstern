@@ -144,7 +144,7 @@ function load(path) {
 /** Nach jedem Abgleich. */
 function update() {
   if (book.needsStart) prepare();
-  else if (book.addCategories()) commit();
+  else if (book.addStartData()) commit();
   else render();
 }
 

@@ -30,8 +30,9 @@ class WebCatalogTest {
         val text = File("src/main/resources/sortiment.json").readText()
         assertEquals("Die Datei ist eine Kopie, bitte beide ändern", File("../../server/src/main/resources/web/sortiment.json").readText(), text)
         assertEquals(Catalog.chains.map { it.first.id }.toSet(), Assortments.start.byChain.keys)
-        assertEquals(5, Assortments.start.carriers("Klopapier").size)
+        assertEquals(7, Assortments.start.carriers("Klopapier").size)
         assertEquals(5, Assortments.start.carriers("Tomate").size)
+        assertEquals(setOf("dm", "Rossmann").map(Catalog::chainId).toSet(), Assortments.start.carriers("Wimpernserum"))
         assertEquals(emptySet<String>(), Assortments.start.carriers("Omas Kompott"))
     }
 }
