@@ -314,7 +314,9 @@ class Repository(
     suspend fun prepare() = db.withTransaction {
         dao.seedCategories(Catalog.categories)
         dao.seedProducts(Catalog.products)
-        Catalog.chains.forEach { (chain, categories) ->
+        // Wer einen Laden dieses Namens schon selbst angelegt hat, behält seinen.
+        val own = transferDao.chains().filter { it.deletedAt == null }.associate { normalize(it.name) to it.id }
+        Catalog.chains.filter { (chain) -> own[normalize(chain.name)].let { it == null || it == chain.id } }.forEach { (chain, categories) ->
             if (dao.seedChain(chain) != -1L) dao.insertChainCategories(categories)
         }
         Catalog.templates.forEach { (template, rows) -> if (dao.seedTemplate(template) != -1L) dao.insertTemplateItems(rows) }

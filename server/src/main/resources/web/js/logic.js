@@ -357,15 +357,24 @@ export class Book {
   }
 
   /**
-   * Bringt neue Kategorien des Startkatalogs in einen vorhandenen Bestand, einmal nach dem Anmelden. Gelöschtes bleibt
-   * gelöscht. Antwort: Kam etwas dazu?
+   * Bringt neue Kategorien und Läden des Startkatalogs in einen vorhandenen Bestand, einmal nach dem Anmelden. Gelöschtes
+   * bleibt gelöscht, und wer einen Laden dieses Namens schon selbst angelegt hat, behält seinen. Antwort: Kam etwas dazu?
    */
-  addCategories() {
+  addStartData() {
     if (!this.catalog || this.completed) return false;
     this.completed = true;
     const missing = this.catalog.category.filter((row) => !this.rows.category.has(row.id) && (!row.parent_id || this.category(row.parent_id)));
     missing.forEach((row) => this.putRaw('category', row));
-    return missing.length > 0;
+    const own = new Set(this.chains.map((chain) => normalize(chain.name)));
+    const chains = this.startChains().filter((chain) => !this.rows.chain.has(chain.id) && !own.has(normalize(chain.name)));
+    chains.forEach((chain) => this.putRaw('chain', { ...chain, category_ids: chain.category_ids.filter((id) => this.category(id)) }));
+    return missing.length + chains.length > 0;
+  }
+
+  /** Die Läden des Startkatalogs, jeder mit seinen Bereichen. */
+  startChains() {
+    const { chain, chain_category: areas } = this.catalog;
+    return chain.map((row) => ({ ...row, category_ids: areas.filter((area) => area.chain_id === row.id).map((area) => area.category_id) }));
   }
 
   /** Übernimmt ein Produkt aus dem Startkatalog in die eigenen Daten, damit ein Artikel darauf verweisen darf. */
@@ -378,8 +387,7 @@ export class Book {
   prepare(catalog) {
     if (catalog) this.useCatalog(catalog);
     if (this.rows.category.size === 0 && catalog) {
-      const chains = catalog.chain.map((chain) => ({ ...chain, category_ids: catalog.chain_category.filter((c) => c.chain_id === chain.id).map((c) => c.category_id) }));
-      for (const [table, rows] of [['category', catalog.category], ['chain', chains]]) {
+      for (const [table, rows] of [['category', catalog.category], ['chain', this.startChains()]]) {
         rows.filter((row) => !this.rows[table].has(row.id)).forEach((row) => this.putRaw(table, row));
       }
     }
