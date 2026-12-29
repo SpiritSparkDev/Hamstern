@@ -83,6 +83,10 @@ class ReceiptTest {
         assertEquals("Netto", receipt.chainName)
     }
 
+    @Test fun `Kaufland am Kopf des Zettels erkennen`() {
+        assertEquals("Kaufland", parseReceipt("KAUFLAND\nMusterstadt\nMILCH 0,95 B\nSumme 0,95").chainName)
+    }
+
     @Test fun `Drogerien am Kopf des Zettels erkennen`() {
         fun chain(text: String) = parseReceipt(text).chainName
         assertEquals("dm", chain("dm-drogerie markt\nMusterstadt\nZAHNPASTA 0,95 1\nSUMME EUR 0,95"))
