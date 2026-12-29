@@ -122,9 +122,9 @@ class ListService(private val db: Db) {
     /** Was der Haushalt kennt, ergänzt um den Startkatalog. Gelöschtes bleibt gelöscht. */
     private fun Connection.products(space: UUID): ProductIndex {
         val deleted = mutableSetOf<UUID>()
-        val own = query("SELECT id, name, category_id, created_by, deleted_at FROM product WHERE space_id = ?", space) {
+        val own = query("SELECT id, name, category_id, icon, color, created_by, deleted_at FROM product WHERE space_id = ?", space) {
             if (it.getObject("deleted_at") != null) deleted += it.uuid("id")
-            KnownProduct(it.uuid("id"), it.getString("name"), it.uuidOrNull("category_id"), it.uuidOrNull("created_by") != null)
+            KnownProduct(it.uuid("id"), it.getString("name"), it.uuidOrNull("category_id"), it.uuidOrNull("created_by") != null, icon = it.getString("icon"), color = it.getObject("color") as Int?)
         }.filter { it.id !in deleted }
         val categories = query("SELECT id FROM category WHERE space_id = ?", space) { it.uuid("id") }.toSet()
         return ProductIndex(own + START_PRODUCTS.filter { it.id !in deleted && it.categoryId in categories })
@@ -168,9 +168,9 @@ class ListService(private val db: Db) {
         val lists = shops.map { state.shopList(it) }
         val item = OpenItem(UUID.randomUUID(), name, (if (wish.list == null) lists.firstOrNull() else null)?.id ?: target.list.id, wish.quantity, wish.unit, wish.note, mutableSetOf(), false)
         exec(
-            "INSERT INTO item (space_id, id, list_id, product_id, name, quantity, unit, category_id, note, added_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $NOW, $NOW)",
+            "INSERT INTO item (space_id, id, list_id, product_id, name, quantity, unit, category_id, icon, color, note, added_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $NOW, $NOW)",
             // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
-            state.space.id, item.id, item.listId, product?.takeIf { it.stored && normalize(it.name) == key }?.id, name, wish.quantity, wish.unit, product?.categoryId, wish.note, state.space.personId,
+            state.space.id, item.id, item.listId, product?.takeIf { it.stored && normalize(it.name) == key }?.id, name, wish.quantity, wish.unit, product?.categoryId, product?.icon, product?.color, wish.note, state.space.personId,
         )
         shops.forEach { addChain(state, item, it) }
         state.open += item

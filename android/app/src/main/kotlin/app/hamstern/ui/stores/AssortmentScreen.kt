@@ -37,6 +37,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
+import app.hamstern.data.look
+import app.hamstern.data.Look
 import app.hamstern.data.AppData
 import app.hamstern.data.Assorted
 import app.hamstern.data.Feature
@@ -49,7 +51,7 @@ import app.hamstern.domain.normalize
 import app.hamstern.domain.parseCents
 import app.hamstern.domain.parseQuantity
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
@@ -107,7 +109,7 @@ fun AssortmentScreen(ui: Ui, data: AppData, chainId: String) {
                         Modifier.fillMaxWidth().clickable(enabled = Feature.PRICES in data) { opened = entry.name }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                     ) {
-                        CategoryTile(entry.categoryId, data.tree)
+                        LookTile(data.products.exact(entry.name)?.look ?: Look(entry.categoryId), data.tree)
                         val latest = entry.prices.firstOrNull()
                         Column(Modifier.weight(1f)) {
                             Text(entry.name, style = MaterialTheme.typography.titleMedium)

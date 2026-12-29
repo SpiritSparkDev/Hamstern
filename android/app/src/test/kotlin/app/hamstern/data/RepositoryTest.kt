@@ -96,6 +96,27 @@ class RepositoryTest {
         assertEquals(tofu, repo.state { d -> d.items.any { it.item.id != added.itemId } }.items.single().item.categoryId)
     }
 
+    @Test fun `Icon und Farbe gelten gleich beim Eintragen und beim nächsten Mal`() = runBlocking {
+        val list = newList()
+        val look = Look(Catalog.categoryId("Haushalt und Hygiene"), "hammer", 3)
+        val added = repo.addWithLook(list, "2x fugenkratzer", look) as AddResult.Added
+        val item = repo.state { it.products.exact("Fugenkratzer") != null && it.items.any { row -> row.item.icon != null } }.items.single().item
+        assertEquals(look, item.look)
+        assertEquals(2.0, item.quantity)
+
+        // Steht es schon da, bekommt es das neue Aussehen, ohne ein zweites Mal zu erscheinen.
+        assertTrue(repo.addWithLook(list, "Fugenkratzer", look.copy(icon = "tool")) is AddResult.AlreadyOnList)
+        repo.state { it.products.exact("Fugenkratzer")?.icon == "tool" }
+        repo.setItemDeleted(added.itemId, true)
+        repo.quickAdd(list, "Fugenkratzer")
+        val again = repo.state { d -> d.items.any { it.item.id != added.itemId } }.items.single().item
+        assertEquals(look.copy(icon = "tool"), again.look)
+
+        // Zurück auf das Aussehen der Kategorie, auch für das nächste Mal.
+        repo.updateItem(again.id, ItemDraft("Fugenkratzer", categoryId = look.categoryId))
+        assertEquals(Look(look.categoryId), repo.state { it.products.exact("Fugenkratzer")?.icon == null }.products.exact("Fugenkratzer")?.look)
+    }
+
     @Test fun `Aufnahme lernt, wo Artikel liegen`() = runBlocking {
         val list = newList()
         val store = repo.saveStore(null, Catalog.chainId("Lidl"), "Lidl Bahnhof", null)

@@ -194,6 +194,9 @@ legend { padding: 0 0 6px; font-weight: 600; }
 .suggestions li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; }
 .suggestions li:hover, .suggestions li[aria-selected=true] { background: var(--soft); color: var(--on-soft); }
 
+.suggestions .new-item { display: grid; }
+.suggestions small { color: var(--muted); }
+.suggestions li[aria-selected=true] small, .suggestions li:hover small { color: inherit; }
 .suggestions .already { margin-left: auto; font-size: 0.85rem; color: var(--muted); text-align: right; }
 
 .often { margin-bottom: 16px; }
@@ -288,7 +291,8 @@ dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 dialog form { display: grid; gap: 16px; padding: 20px; }
 dialog header { display: flex; align-items: center; justify-content: space-between; }
-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* Bleibt sichtbar, auch wenn das Formular länger ist als das Fenster. */
+dialog footer { position: sticky; bottom: 0; z-index: 1; margin: 0 -20px -20px; padding: 10px 20px 20px; background: var(--surface); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 dialog footer .main { margin-left: auto; min-width: 140px; }
 .connect { display: grid; gap: 14px; }
 .connect ol { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; }
@@ -309,6 +313,24 @@ dialog footer .main { margin-left: auto; min-width: 140px; }
 .quantity .round { width: 46px; height: 46px; border-radius: 12px; }
 .more summary { cursor: pointer; padding: 6px 0; font-weight: 600; color: var(--primary); }
 .more-fields { display: grid; gap: 14px; padding-top: 8px; }
+
+/* Kategorie, Icon und Farbe */
+.look { display: grid; gap: 6px; }
+.look-head { display: flex; align-items: end; gap: 12px; }
+.look-head label { flex: 1; min-width: 0; }
+.look-preview .tile { width: 46px; height: 46px; }
+.look-preview .icon { width: 27px; height: 27px; }
+.swatches, .icon-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatches { align-items: center; }
+.swatch { display: grid; place-items: center; width: 40px; height: 40px; min-height: 0; padding: 0; background: var(--tint-ink); color: var(--tint); }
+.swatch .icon { visibility: hidden; stroke-width: 3; }
+.swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.swatch[aria-pressed=true] .icon { visibility: visible; }
+.icon-choices { display: grid; gap: 10px; justify-items: start; }
+.icon-choices h3 { padding-bottom: 6px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.icon-choice { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: var(--surface-high); }
+.icon-choice:hover { background: var(--soft); color: var(--on-soft); }
+.icon-choice[aria-pressed=true] { background: var(--corn); color: var(--ink); }
 
 .toast { position: fixed; z-index: 10; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); padding: 8px 18px; min-height: 52px; border-radius: 14px; background: var(--toast); color: var(--on-toast); }
 .toast button { color: var(--toast-action); }

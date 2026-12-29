@@ -100,6 +100,30 @@ class FeaturesFlowTest {
         waitFor("2 l")
     }
 
+    @Test fun `Neues bekommt Kategorie, Icon und Farbe`() {
+        start(byHand = false)
+        type("Was brauchst du?", "Fugenkratzer")
+        shot("48-neu-vorschlag")
+        tap("„Fugenkratzer“ neu anlegen")
+        tap("Keine Kategorie")
+        tap("Haushalt und Hygiene")
+        tap("Icon und Farbe")
+        tapIcon("Rot")
+        rule.onNodeWithContentDescription("Hammer").performScrollTo().performClick()
+        shot("48-neu-icon")
+        tap("Fertig")
+        gone("Farbe der Kategorie")
+        waitFor("Selbst gewählt")
+        shot("48-neu-sheet")
+        tap("Eintragen")
+        rule.waitUntil(10_000) { app.repository.data.value!!.items.any { it.item.icon == "hammer" && it.item.color == 3 } }
+        gone("neu anlegen")
+        shot("48-neu-liste")
+        tap("Fugenkratzer")
+        waitFor("Selbst gewählt")
+        shot("48-neu-artikel")
+    }
+
     @Test fun `eintippen, Vorlage, ausverkauft`() {
         start()
         type("Was brauchst du?", "2 l Milch, 6 Eier und 1 Brot")

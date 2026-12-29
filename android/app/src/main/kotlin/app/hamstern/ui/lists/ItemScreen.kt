@@ -42,6 +42,7 @@ import app.hamstern.data.Feature
 import app.hamstern.data.Item
 import app.hamstern.data.ItemDraft
 import app.hamstern.data.PriceEntry
+import app.hamstern.data.look
 import app.hamstern.domain.UNIT_CHOICES
 import app.hamstern.domain.formatNumber
 import app.hamstern.domain.formatQuantity
@@ -53,10 +54,10 @@ import app.hamstern.domain.parseQuantity
 import app.hamstern.domain.parseUrl
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryPickerSheet
-import app.hamstern.ui.components.CategoryTile
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
+import app.hamstern.ui.components.LookPanel
+import app.hamstern.ui.components.LookSaver
 import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.Stepper
@@ -81,12 +82,11 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     var quantity by rememberSaveable { mutableStateOf(item.quantity?.let(::formatNumber).orEmpty()) }
     var unit by rememberSaveable { mutableStateOf(item.unit) }
     var note by rememberSaveable { mutableStateOf(item.note.orEmpty()) }
-    var categoryId by rememberSaveable { mutableStateOf(item.categoryId) }
+    var look by rememberSaveable(stateSaver = LookSaver) { mutableStateOf(item.look) }
     var place by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(data.placeOf(row)) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var only by rememberSaveable { mutableStateOf(item.onlyAtChain) }
     var requesters by rememberSaveable(stateSaver = SharesSaver) { mutableStateOf(row.item.let { data.more.wishes.requesters[it.id] }.orEmpty().associate { it.personId to it.share }) }
-    var picking by rememberSaveable { mutableStateOf(false) }
 
     var url by rememberSaveable { mutableStateOf(item.url.orEmpty()) }
     val urlValid = url.isBlank() || parseUrl(url) != null
@@ -134,17 +134,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                 },
             )
 
-            Panel {
-                Row(Modifier.clickable { picking = true }.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    CategoryTile(categoryId, data.tree)
-                    Column(Modifier.weight(1f)) {
-                        Text(data.tree[categoryId]?.name ?: "Keine Kategorie", style = MaterialTheme.typography.titleMedium)
-                        val parents = data.tree.path(categoryId).drop(1).reversed().joinToString(" › ") { it.name }
-                        Text(parents.ifEmpty { "Antippen, um eine zu wählen" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Ic(R.drawable.ic_chevron_right, null)
-                }
-            }
+            LookPanel(look, data.tree) { look = it }
 
             PlacePicker(data, place, { creating = true }) { place = it }
             OfferComparison(data, item.productId, name)
@@ -205,7 +195,7 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
             }
         }
         MainButton("Speichern", {
-            val draft = ItemDraft(name, parseQuantity(quantity), unit, categoryId, note, place, only, requesters, url = parseUrl(url))
+            val draft = ItemDraft(name, parseQuantity(quantity), unit, look.categoryId, note, place, only, requesters, url = parseUrl(url), icon = look.icon, color = look.color)
             val entry = parseCents(price)?.let { cents ->
                 PriceEntry(name, cents, if (isMeasured(unit)) parseQuantity(quantity) ?: 1.0 else 1.0, unit.takeIf(::isMeasured), itemId)
             }
@@ -220,7 +210,6 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
     }
 
     if (creating) ListDialog(ui, null, { creating = false }) { id -> place = place.copy(occasionId = id) }
-    if (picking) CategoryPickerSheet(data.tree, categoryId, { picking = false }) { categoryId = it; picking = false }
 }
 
 /** Alle Barcodes, die für dieses Produkt stehen. Gleiches von verschiedenen Marken bleibt so ein Artikel. */

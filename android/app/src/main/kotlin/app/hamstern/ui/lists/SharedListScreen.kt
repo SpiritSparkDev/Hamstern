@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
+import app.hamstern.data.look
 import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.joinNames
@@ -47,7 +48,7 @@ import app.hamstern.domain.parseSharedList
 import app.hamstern.domain.toText
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.MainButton
@@ -97,7 +98,7 @@ fun SharedListScreen(ui: Ui, data: AppData) {
                     Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { picked = if (it) picked + i else picked - i }.heightIn(min = 60.dp).padding(horizontal = 16.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
-                    CategoryTile(remember(entry.name) { data.products.guess(entry.name)?.categoryId }, data.tree)
+                    LookTile(remember(entry.name) { data.products.guess(entry.name)?.look }, data.tree)
                     Column(Modifier.weight(1f)) {
                         Text(entry.name.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge)
                         val details = listOfNotNull(formatQuantity(entry.quantity, entry.unit), "steht schon auf einer Liste".takeIf { normalize(entry.name) in open })

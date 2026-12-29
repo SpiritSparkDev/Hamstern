@@ -10,6 +10,7 @@ Mindestens Android 8.0.
   Unbekanntes landet in einem gemeinsamen Topf und wird von Hand verteilt
 - Eine Liste pro Laden im Tab „Läden“, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
 - Rund 1.900 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
+- Kategorie, Icon und Farbe für eigene Artikel, gleich beim Eintippen oder später am Artikel. Hamstern merkt sie sich
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“
 - Einkaufen: Kette oder Filiale wählen, nach Kategorie filtern. Was auf der Liste eines anderen Ladens steht, es hier
   laut früheren Einkäufen aber auch gibt, ist farbig markiert mit einsortiert

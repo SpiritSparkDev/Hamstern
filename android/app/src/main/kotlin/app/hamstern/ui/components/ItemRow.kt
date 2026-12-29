@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
+import app.hamstern.data.look
 import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.ItemWithRefs
@@ -150,7 +151,7 @@ private fun RowContent(
                 }
             }
         }
-        CategoryTile(item.categoryId, data.tree, size = if (shopping) 44.dp else 38.dp)
+        LookTile(item.look, data.tree, size = if (shopping) 44.dp else 38.dp)
         Column(Modifier.weight(1f).padding(vertical = 8.dp), Arrangement.spacedBy(3.dp)) {
             Text(
                 item.name,

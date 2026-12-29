@@ -30,6 +30,12 @@ const val EXPORT_VERSION = 1
 /** Spalten, die nur der Server kennt. Sie kommen nie vom Gerät und gehen nie dorthin. */
 private val SERVER_COLUMNS = setOf("space_id", "owner_user_id", "shared_once")
 
+/**
+ * Spalten, die es anfangs nicht gab. Schickt eine ältere App eine Zeile ohne sie, bleibt der bisherige Wert, sonst
+ * verlöre ein Artikel sein Icon, sobald dort jemand die Menge ändert.
+ */
+private val LATER_COLUMNS = mapOf("product" to listOf("color"), "item" to listOf("icon", "color"))
+
 /** Was von einem Artikel oder einer Liste übrig bleibt, die jemand anderes privat gestellt hat: nur, dass es weg ist. */
 private const val GONE_LIST = "jsonb_build_object('id', id, 'name', '', 'visibility', 'household', 'is_inbox', FALSE, 'created_at', created_at, 'updated_at', updated_at, 'deleted_at', updated_at)"
 private const val GONE_ITEM = "jsonb_build_object('id', id, 'list_id', list_id, 'name', '', 'only_at_chain', FALSE, 'checked', FALSE, 'created_at', created_at, 'updated_at', updated_at, 'deleted_at', updated_at)"
@@ -132,7 +138,7 @@ class SyncService(private val db: Db) {
                 "ON CONFLICT (space_id, ${table.keys.single()}) DO UPDATE SET ${columns.joinToString { "$it = excluded.$it" }} " +
                     "WHERE ${table.name}.updated_at < excluded.updated_at"
             }
-            val written = insert(table, space, clean, conflict)
+            val written = insert(table, space, keepLater(table, space, clean), conflict)
             updated[table.name] = written
             if (written.isNotEmpty()) changed = true
             if (table.name == "shopping_list") setOwners(space, user, written)
@@ -196,6 +202,19 @@ class SyncService(private val db: Db) {
             space, old, space, new, space, old,
         )
         exec("UPDATE person SET deleted_at = $SQL_NOW, updated_at = $SQL_NOW WHERE space_id = ? AND id = ?", space, old)
+    }
+
+    private fun Connection.keepLater(table: SyncTable, space: UUID, rows: List<JsonObject>): List<JsonObject> {
+        val later = LATER_COLUMNS[table.name] ?: return rows
+        val old = rows.filter { row -> later.any { it !in row } }.mapNotNull { it.text("id") }
+        if (old.isEmpty()) return rows
+        val stored = query("SELECT id::text, to_jsonb(t)::text FROM ${table.name} t WHERE space_id = ? AND id::text = ANY (?)", space, old.map { it.lowercase() }.toTypedArray()) {
+            it.getString(1) to Json.parseToJsonElement(it.getString(2)) as JsonObject
+        }.toMap()
+        return rows.map { row ->
+            val known = stored[row.text("id")?.lowercase()] ?: return@map row
+            JsonObject(row + later.filter { it !in row }.associateWith { known.getValue(it) })
+        }
     }
 
     /** Gibt die Schlüssel der Zeilen zurück, die neu oder jünger waren. */

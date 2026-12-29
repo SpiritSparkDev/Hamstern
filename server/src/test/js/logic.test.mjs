@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { Book, place } from '../../main/resources/web/js/logic.js';
+import { COLORS, ICONS } from '../../main/resources/web/js/looks.js';
 import { formatQuantity, lastEntry, parseEntry, parseQuantity, splitEntries, stepQuantity } from '../../main/resources/web/js/text.js';
 
 const read = (file) => JSON.parse(readFileSync(new URL(`../../main/resources/web/${file}`, import.meta.url)));
@@ -328,4 +329,43 @@ test('private lists stay out of the automatic distribution', () => {
   // Die Milch auf der privaten Liste sieht im Haushalt sonst niemand, also kommt sie noch einmal zu den Läden.
   assert.deepEqual([book.quickAdd(book.inbox.id, '2 Milch').shops, named('Milch').length], ['Lidl und Rewe', 2]);
   assert.deepEqual([on(own), named('Milch').find((item) => item.list_id === own.id).quantity], [['Milch'], null]);
+});
+
+test('a new item gets category, icon and color, and keeps them for next time', () => {
+  const household = book.categories.find((category) => category.name === 'Haushalt und Hygiene').id;
+  const look = { category_id: household, icon: 'hammer', color: 3 };
+  const of = ({ category_id, icon, color }) => ({ category_id, icon, color });
+  const { id } = book.addWithLook(book.inbox.id, '2x Fugenkratzer', look);
+  assert.deepEqual(of(book.item(id)), look);
+  assert.equal(book.item(id).quantity, 2);
+  book.deleteItem(id);
+  assert.deepEqual(of(named('Fugenkratzer')[0] ?? book.item(book.quickAdd(book.inbox.id, 'fugenkratzer').id)), look);
+
+  // Nur das Icon geändert, dann Icon und Farbe wieder wie die Kategorie.
+  const item = named('Fugenkratzer')[0];
+  const edit = (change) => book.updateItem(item.id, { ...of(book.item(item.id)), name: 'Fugenkratzer', place: place(), ...change });
+  edit({ icon: 'tool' });
+  assert.deepEqual(of(book.products.exact('Fugenkratzer')), { ...look, icon: 'tool' });
+  edit({ icon: null, color: null });
+  assert.deepEqual(of(book.products.exact('Fugenkratzer')), { category_id: household, icon: null, color: null });
+});
+
+test('the look also reaches an item that is already on a list', () => {
+  const rewe = book.shopList(chain('Rewe'));
+  const { id } = book.quickAdd(rewe.id, 'Fugenkratzer');
+  assert.equal(book.addWithLook(book.inbox.id, 'Fugenkratzer', { category_id: null, icon: 'tool', color: 1 }).kind, 'elsewhere');
+  assert.equal(book.item(id).icon, 'tool');
+  assert.equal(book.addWithLook(rewe.id, 'Fugenkratzer', { category_id: null, icon: 'paint', color: 1 }).id, id);
+  assert.equal(book.item(id).icon, 'paint');
+  assert.deepEqual(book.placeOf(book.item(id)).chainIds, [chain('Rewe')]);
+});
+
+test('app and website offer the same icons and colors, and every icon has a picture', () => {
+  const svg = readFileSync(new URL('../../main/resources/web/img/icons.svg', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../../../../android/app/src/main/kotlin/app/hamstern/ui/components/Looks.kt', import.meta.url), 'utf8');
+  const web = ICONS.flatMap(([, icons]) => Object.entries(icons));
+  assert.deepEqual([...app.matchAll(/LookIcon\("([^"]+)", "([^"]+)"/g)].map((found) => [found[1], found[2]]), web);
+  assert.deepEqual([...app.split('LOOK_COLORS')[1].matchAll(/"([^"]+)"/g)].map((found) => found[1]), COLORS);
+  for (const [id] of web) assert.ok(svg.includes(`<symbol id="${id}"`), id);
+  for (const { icon } of catalog.category) assert.ok(web.some(([id]) => id === icon), icon);
 });

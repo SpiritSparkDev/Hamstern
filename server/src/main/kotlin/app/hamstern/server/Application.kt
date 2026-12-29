@@ -51,7 +51,7 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
-const val API_VERSION = "0.8.0"
+const val API_VERSION = "0.12.0"
 
 /** Mit "webseite" als Argument legt das Programm nur die Dateien der Webseite in den Ordner WEB_DIR, siehe start.sh. */
 fun main(args: Array<String>) {

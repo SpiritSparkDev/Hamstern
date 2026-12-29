@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
 import app.hamstern.data.AddResult
+import app.hamstern.data.Look
+import app.hamstern.data.look
 import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.Product
@@ -59,11 +61,14 @@ import app.hamstern.domain.splitEntries
 import app.hamstern.ui.MAX_SHARED
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
+import app.hamstern.ui.components.IconTile
 import app.hamstern.ui.components.ItemRow
+import app.hamstern.ui.components.NewItemSheet
+import app.hamstern.ui.theme.neutralTint
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val RECENT_LIMIT = 15
@@ -163,6 +168,10 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
     val last = remember(text, multi) { if (multi) lastEntry(text) else text }
     val parsed = remember(last) { parseEntry(last) }
     val suggestions = remember(last, data) { data.products.search(parsed.name, limit = 4) }
+    val newName = remember(last, data) {
+        parsed.name.trim().replaceFirstChar { it.uppercase() }.takeIf { it.length > 1 && data.products.exact(it) == null }
+    }
+    var creating by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     if (focusRequest != null) {
         val requested by focusRequest.collectAsStateWithLifecycle()
@@ -173,10 +182,10 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
         }
     }
 
-    fun report(result: AddResult?, entry: String) {
+    fun report(result: AddResult?, entry: String, look: Look? = null) {
         when (result) {
             is AddResult.AlreadyOnList -> ui.message("${result.name} steht schon auf der Liste")
-            is AddResult.OnOtherList -> ui.message("${result.name} steht schon auf „${result.listName}“", "Trotzdem") { quickAdd(listId, entry, evenIfElsewhere = true) }
+            is AddResult.OnOtherList -> ui.message("${result.name} steht schon auf „${result.listName}“", "Trotzdem") { if (look == null) quickAdd(listId, entry, evenIfElsewhere = true) else addWithLook(listId, entry, look, evenIfElsewhere = true) }
             is AddResult.Joined -> ui.message("${result.name} steht schon bei einem anderen Laden und gilt jetzt für beide", "Rückgängig") { undoAssign(listOf(result.before)) }
             is AddResult.Added -> if (result.shops.isNotEmpty()) ui.message("${result.name} steht jetzt auf ${result.shops}", "Rückgängig") { setItemDeleted(result.itemId, true) }
             null -> Unit
@@ -206,17 +215,29 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
         Column {
+            if (newName != null) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { creating = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    IconTile(R.drawable.ic_plus, neutralTint(), size = 32.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("„$newName“ neu anlegen", style = MaterialTheme.typography.bodyLarge)
+                        Text("mit Kategorie, Icon und Farbe", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             suggestions.forEach { product ->
                 Row(
                     Modifier.fillMaxWidth().clickable { pick(product) }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 4.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
-                    CategoryTile(product.categoryId, data.tree, size = 32.dp, icon = product.icon)
+                    LookTile(product.look, data.tree, size = 32.dp)
                     Text(product.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     Text(data.tree.mid(product.categoryId)?.name.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (suggestions.isNotEmpty()) HorizontalDivider()
+            if (newName != null || suggestions.isNotEmpty()) HorizontalDivider()
             Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 OutlinedTextField(
                     field, {
@@ -235,6 +256,16 @@ fun QuickAdd(ui: Ui, data: AppData, listId: String, placeholder: String, withSca
                     Ic(R.drawable.ic_plus, "Hinzufügen")
                 }
             }
+        }
+    }
+
+    if (creating && newName != null) {
+        NewItemSheet(newName, remember(newName) { data.products.guess(newName)?.look ?: Look() }, data.tree, { creating = false }) { look ->
+            creating = false
+            val entry = last
+            // Was in einer Aufzählung davor steht, ist noch nicht eingetragen und bleibt stehen.
+            field = text.removeSuffix(last).let { TextFieldValue(it, TextRange(it.length)) }
+            ui.run { report(addWithLook(listId, entry, look), entry, look) }
         }
     }
 }

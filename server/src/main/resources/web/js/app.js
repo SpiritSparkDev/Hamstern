@@ -3,7 +3,8 @@ import { connectDialog } from './connect.js';
 import { byId, h, icon, replaceContent, toast } from './dom.js';
 import { householdDialog, joinDialog, pendingInvite } from './household.js';
 import { Book, isEmptyPlace, place } from './logic.js';
-import { badge, categoryTile, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
+import { categoryTile } from './looks.js';
+import { badge, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
 import { Session, Sync } from './sync.js';
 import { countItems, formatQuantity, normalize, splitEntries } from './text.js';
 
@@ -112,7 +113,7 @@ function start() {
   view = location.hash.slice(1) || null;
   byId('cards').replaceChildren();
   byId('list').replaceChildren();
-  byId('inbox-entry').replaceChildren(entryBox(book, 'Was fehlt? Zum Beispiel 2 l Milch, 6 Eier', (text) => addAll(book.inbox?.id, text)));
+  byId('inbox-entry').replaceChildren(entryBox(book, 'Was fehlt? Zum Beispiel 2 l Milch, 6 Eier', (text, look) => addAll(book.inbox?.id, text, null, look)));
   setStatus('loading');
   const mine = book;
   load('catalog.json').then((catalog) => {
@@ -179,14 +180,15 @@ addEventListener('beforeunload', (event) => { if (book?.pending().size) event.pr
 
 // --- Eintragen ----------------------------------------------------------------------------------
 
-/** `getList` legt die Liste eines Ladens erst an, wenn wirklich etwas daraufkommt. */
-function addAll(listId, text, getList) {
+/** `getList` legt die Liste eines Ladens erst an, wenn wirklich etwas daraufkommt. `look`: Kategorie, Icon und Farbe für etwas Neues. */
+function addAll(listId, text, getList, look) {
   if (!listId && !getList) return toast('Einen Moment, die Listen laden noch.');
   const entries = splitEntries(text).slice(0, 200);
   const mine = book;
+  const enter = (entry, anyway) => (look ? book.addWithLook(listId, entry, look, anyway) : book.quickAdd(listId, entry, anyway));
   const { result: results, undo } = book.change(() => {
     listId ??= getList().id;
-    return entries.map((entry) => ({ entry, ...book.quickAdd(listId, entry) }));
+    return entries.map((entry) => ({ entry, ...enter(entry) }));
   });
   commit();
   const distributed = results.filter((r) => r.kind === 'added' && r.shops);
@@ -194,12 +196,12 @@ function addAll(listId, text, getList) {
   const known = results.filter((r) => r.kind === 'exists' || r.kind === 'joined');
   if (elsewhere.length) {
     const message = elsewhere.length === 1 ? `${elsewhere[0].name} steht schon auf ${elsewhere[0].listName}` : `${countItems(elsewhere.length)} stehen schon auf anderen Listen`;
-    toast(message, 'Trotzdem eintragen', () => change(() => elsewhere.forEach((r) => book.quickAdd(listId, r.entry, true))));
+    toast(message, 'Trotzdem eintragen', () => change(() => elsewhere.forEach((r) => enter(r.entry, true))));
   } else if (known.length === 1 && known[0].kind === 'joined') {
     toast(`${known[0].name} gilt jetzt für ${book.describe(book.placeOf(book.item(known[0].id)))}`);
   } else if (known.length) {
     toast(known.length === 1 ? `${known[0].name} steht schon auf der Liste` : `${countItems(known.length)} standen schon auf der Liste`);
-  } else if (results.length === 1 && results[0].kind === 'added' && book.isInbox(listId) && !distributed.length) {
+  } else if (results.length === 1 && results[0].kind === 'added' && !look && book.isInbox(listId) && !distributed.length) {
     toast(`${results[0].name} kennt Hamstern noch nicht. Tippe an, wo es das gibt.`);
   } else if (distributed.length) {
     const message = distributed.length === 1 ? `${distributed[0].name} steht jetzt auf ${distributed[0].shops}` : `${countItems(distributed.length)} auf die passenden Läden verteilt`;
@@ -325,7 +327,7 @@ function itemRow(item, list, control, { extra, tail, compact } = {}) {
   },
   control,
   h('button', { type: 'button', class: 'item-main', 'data-key': `edit ${item.id}`, onclick: () => edit(item) },
-    categoryTile(book, item.category_id),
+    categoryTile(book, item.category_id, item),
     h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, item.name), details && h('span', { class: 'item-details' }, details)),
     h('span', { class: 'badges' }, item.only_at_chain ? shops.map((chain) => badge(chain, true)) : others.map((chain) => badge(chain))),
     (compact || item.checked) && amount && h('span', { class: 'amount' }, amount)),
@@ -360,7 +362,7 @@ function renderOften(box, entries, onPick) {
   box.hidden = entries.length === 0;
   replaceContent(box, [h('h3', {}, 'Oft gekauft'), h('div', { class: 'chips' }, entries.map((entry) => h('button', {
     type: 'button', class: 'chip often-chip', 'data-key': `often ${entry.name}`, onclick: () => onPick(entry.name),
-  }, categoryTile(book, entry.category_id), entry.name)))]);
+  }, categoryTile(book, entry.category_id, entry), entry.name)))]);
 }
 
 // --- Übersicht: eintragen, verteilen, alle Listen im Blick ------------------------------------------
@@ -455,7 +457,7 @@ function newCard({ id }) {
   const more = h('button', { type: 'button', class: 'plain', onclick: () => show(resolve(id).key) });
   const foot = h('div', { class: 'card-foot' });
   const closed = h('button', { type: 'button', class: 'plain add-here', onclick: () => {
-    const entry = entryBox(book, 'Artikel eintragen', (text) => addAll(id, text));
+    const entry = entryBox(book, 'Artikel eintragen', (text, look) => addAll(id, text, null, look));
     // Wieder zuklappen, wenn das Feld leer verlassen wird.
     entry.addEventListener('focusout', (event) => { if (!entry.contains(event.relatedTarget) && !entry.querySelector('input').value) foot.replaceChildren(closed); });
     foot.replaceChildren(entry);
@@ -493,7 +495,7 @@ function newListView({ key }) {
   const bar = h('progress', { class: 'bar', max: 1, 'aria-label': 'Eingekauft' });
   const pencil = h('button', { type: 'button', class: 'round quiet', 'aria-label': 'Liste bearbeiten', onclick: () => editList(now().list.id) }, icon('pencil'));
   const often = h('section', { class: 'often', 'aria-label': 'Oft gekauft' });
-  const add = (text) => { const { list, chain } = now(); addAll(list?.id, text, () => book.shopList(chain.id)); };
+  const add = (text, look) => { const { list, chain } = now(); addAll(list?.id, text, () => book.shopList(chain.id), look); };
   const groups = h('div', { class: 'groups' });
   const empty = h('p', { class: 'empty' });
   const bought = h('ul', { class: 'items' });
