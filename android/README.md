@@ -12,6 +12,7 @@ Mindestens Android 8.0.
 - „Alle Artikel“ auf der Startseite zeigt alles Offene auf einmal, nach Kategorie, Laden oder Person gruppiert, sortierbar
   und filterbar (`domain/Overview.kt`, auf der Webseite `overview()` in `js/logic.js`)
 - Rund 1.900 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
+- Kategorie, Icon und Farbe für eigene Artikel, gleich beim Eintippen oder später am Artikel. Hamstern merkt sie sich
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“
 - Einkaufen: Kette oder Filiale wählen, nach Kategorie filtern. Was auf der Liste eines anderen Ladens steht, es hier
   laut früheren Einkäufen aber auch gibt, ist farbig markiert mit einsortiert

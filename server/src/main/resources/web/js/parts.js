@@ -1,7 +1,8 @@
 // Bausteine der Oberfläche: Eingabefeld mit Vorschlägen, Auswahl von Läden und Listen, Fenster zum Bearbeiten.
 import { byId, h, icon } from './dom.js';
 import { place } from './logic.js';
-import { UNIT_CHOICES, formatNumber, formatQuantity, lastEntry, normalize, parseEntry, parseQuantity, stepQuantity } from './text.js';
+import { categoryTile, lookFields } from './looks.js';
+import { UNIT_CHOICES, capitalize, formatNumber, formatQuantity, lastEntry, normalize, parseEntry, parseQuantity, stepQuantity } from './text.js';
 
 const hex = (color) => `#${(color & 0xffffff).toString(16).padStart(6, '0')}`;
 
@@ -18,13 +19,6 @@ export function paint(element, chain) {
 }
 
 export const badge = (chain, only = false) => paint(h('span', { class: 'badge' }, only ? `nur ${chain.name}` : chain.name), chain);
-
-/** Farbiges Kästchen mit dem Bild der Kategorie. */
-export function categoryTile(book, categoryId) {
-  const areas = book.categories.filter((category) => category.level === 2);
-  const index = areas.indexOf(book.area(categoryId));
-  return h('span', { class: `tile ${index < 0 ? '' : `tint-${index % 13}`}` }, icon(book.category(categoryId)?.icon ?? 'package'));
-}
 
 /** Quadrat in der Farbe des Ladens mit seinem Anfangsbuchstaben. Listen ohne Laden bekommen ein neutrales. */
 export function sign(name, chain) {
@@ -45,7 +39,10 @@ export function stepper(item, onStep) {
 }
 
 let entryCount = 0;
-/** Eingabefeld. onSubmit bekommt den ganzen Text, auch "2 l Milch, 6 Eier". */
+/**
+ * Eingabefeld. onSubmit bekommt den ganzen Text, auch "2 l Milch, 6 Eier". Wird etwas Neues mit Kategorie, Icon und Farbe
+ * angelegt, bekommt es nur diesen Eintrag und als zweites das Aussehen.
+ */
 export function entryBox(book, label, onSubmit) {
   const listId = `suggestions-${++entryCount}`;
   const list = h('ul', { class: 'suggestions', id: listId, role: 'listbox', hidden: true });
@@ -69,7 +66,9 @@ export function entryBox(book, label, onSubmit) {
       role: 'option', id: `${listId}-${i}`, 'aria-selected': 'false',
       // Vor dem Verlassen des Felds, sonst wäre die Liste schon zu.
       onpointerdown: (event) => { event.preventDefault(); take(product); },
-    }, categoryTile(book, product.category_id), h('span', {}, product.name), already(product))));
+    }, product.isNew
+      ? [h('span', { class: 'tile' }, icon('plus')), h('span', { class: 'new-item' }, `„${product.name}“ neu anlegen`, h('small', {}, 'mit Kategorie, Icon und Farbe'))]
+      : [categoryTile(book, product.category_id, product), h('span', {}, product.name)], already(product))));
     list.hidden = hits.length === 0;
     input.setAttribute('aria-expanded', String(hits.length > 0));
     input.removeAttribute('aria-activedescendant');
@@ -89,13 +88,24 @@ export function entryBox(book, label, onSubmit) {
   };
   const take = (product) => {
     const typed = lastEntry(input.value);
+    if (product.isNew) {
+      newItemDialog(book, product.name, (look) => {
+        input.value = input.value.slice(0, input.value.length - typed.length);
+        onSubmit(typed, look);
+      });
+      return;
+    }
     const { quantity, unit } = parseEntry(typed);
     const amount = quantity == null ? '' : `${formatNumber(quantity)} ${unit ?? 'x'} `;
     input.value = input.value.slice(0, input.value.length - typed.length) + amount + product.name;
     submit();
   };
 
-  input.addEventListener('input', () => show(book.products.search(parseEntry(lastEntry(input.value)).name)));
+  input.addEventListener('input', () => {
+    const name = capitalize(parseEntry(lastEntry(input.value)).name).slice(0, 120);
+    const isNew = name.length > 1 && !book.products.exact(name);
+    show([...book.products.search(name), ...(isNew ? [{ isNew, name }] : [])]);
+  });
   input.addEventListener('blur', () => show([]));
   input.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
@@ -157,11 +167,11 @@ export function nameDialog(title, name, save, onSave, more, option) {
   input.select();
 }
 
-function categorySelect(book, selected) {
-  const option = (category, prefix = '') => h('option', { value: category.id, selected: category.id === selected }, prefix + category.name);
-  const areas = book.categories.filter((category) => category.level === 2);
-  return h('select', {}, h('option', { value: '' }, 'Keine'), areas.map((area) => h('optgroup', { label: area.name },
-    option(area, 'Allgemein: '), book.categories.filter((category) => category.parent_id === area.id).map((category) => option(category)))));
+/** Ein Artikel, den Hamstern noch nicht kennt, gleich mit Kategorie, Icon und Farbe. onSave bekommt das Aussehen. */
+function newItemDialog(book, name, onSave) {
+  const guess = book.products.guess(name);
+  const look = lookFields(book, { category_id: guess?.category_id, icon: guess?.icon, color: guess?.color }, true);
+  openDialog(`„${name}“ neu anlegen`, h('div', { class: 'fields' }, look.element), { save: 'Eintragen', onSave: () => onSave(look.value()) });
 }
 
 /** Alle Angaben zu einem Artikel. */
@@ -171,7 +181,7 @@ export function itemDialog(book, item, onSave, onDelete) {
   const quantity = h('input', { value: item.quantity == null ? '' : formatNumber(item.quantity), inputmode: 'decimal', autocomplete: 'off' });
   const units = item.unit && !UNIT_CHOICES.includes(item.unit) ? [...UNIT_CHOICES, item.unit] : UNIT_CHOICES;
   const unit = h('select', {}, h('option', { value: '' }, 'Ohne'), units.map((u) => h('option', { value: u, selected: u === item.unit }, u)));
-  const category = categorySelect(book, item.category_id);
+  const look = lookFields(book, item);
   const note = h('input', { value: item.note ?? '', maxlength: '300', autocomplete: 'off' });
   const url = h('input', { value: item.url ?? '', type: 'url', maxlength: '2000', pattern: '[hH][tT][tT][pP][sS]?://.+', title: 'Beginnt mit https://', autocomplete: 'off' });
   const only = h('input', { type: 'checkbox', checked: item.only_at_chain });
@@ -196,7 +206,6 @@ export function itemDialog(book, item, onSave, onDelete) {
   }, icon(name));
   // Selten gebraucht, deshalb zugeklappt, außer es steht schon etwas drin.
   const more = h('details', { class: 'wide more', open: Boolean(item.url) || shares.size > 0 }, h('summary', {}, 'Mehr Angaben'), h('div', { class: 'more-fields' },
-    h('label', {}, 'Kategorie', category),
     h('label', {}, 'Link zum Produkt', url),
     people.length > 1 && h('fieldset', {}, h('legend', {}, 'Auf Wunsch von'), h('div', { class: 'chips' }, people.map((p) => p.row)))));
   // Zugeklappt könnte der Browser einen Fehler im Link nicht zeigen.
@@ -205,6 +214,7 @@ export function itemDialog(book, item, onSave, onDelete) {
   openDialog('Artikel bearbeiten', h('div', { class: 'fields' },
     h('label', { class: 'wide' }, 'Name', name),
     h('div', { class: 'quantity' }, h('label', {}, 'Menge', quantity), step(-1, 'Weniger', 'minus'), step(1, 'Mehr', 'plus')), h('label', {}, 'Einheit', unit),
+    look.element,
     h('fieldset', { class: 'wide' }, h('legend', {}, 'Wohin'), picker, onlyRow),
     h('label', { class: 'wide' }, 'Notiz', note),
     more,
@@ -219,7 +229,7 @@ export function itemDialog(book, item, onSave, onDelete) {
       }
       if (!name.value.trim()) return false;
       onSave({
-        name: name.value.trim(), quantity: amount, unit: unit.value || null, category_id: category.value || null, note: note.value.trim() || null,
+        name: name.value.trim(), quantity: amount, unit: unit.value || null, ...look.value(), note: note.value.trim() || null,
         url: url.value.trim() || null, only_at_chain: only.checked, place: target,
         requesters: people.filter((p) => p.box.checked).map((p) => ({ person_id: p.person.id, share: shares.get(p.person.id) ?? 1 })),
       });

@@ -32,7 +32,7 @@ private val UNITS = mapOf(
 fun normalizeUnit(unit: String): String = UNITS[unit.lowercase(Locale.GERMAN).trimEnd('.')] ?: unit
 
 /** [stored]: steht in den Daten des Haushalts. Sonst ist es nur aus dem Startkatalog bekannt, und kein Artikel darf darauf verweisen. */
-class KnownProduct(val id: UUID, val name: String, val categoryId: UUID?, val own: Boolean, val stored: Boolean = true)
+class KnownProduct(val id: UUID, val name: String, val categoryId: UUID?, val own: Boolean, val stored: Boolean = true, val icon: String? = null, val color: Int? = null)
 
 /** Die Produkte aus dem Startkatalog. Geräte schicken davon nur mit, was benutzt oder geändert ist. */
 val START_PRODUCTS: List<KnownProduct> by lazy {

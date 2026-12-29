@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -99,6 +100,33 @@ class FeaturesFlowTest {
         tap("Lidl")
         waitFor("Milch")
         waitFor("2 l")
+    }
+
+    @Test fun `Neues bekommt Kategorie, Icon und Farbe`() {
+        start(byHand = false)
+        type("Was brauchst du?", "Fugenkratzer")
+        shot("48-neu-vorschlag")
+        tap("„Fugenkratzer“ neu anlegen")
+        tap("Keine Kategorie")
+        waitFor("Kategorie wählen")
+        rule.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Haushalt und Hygiene"))
+        tap("Haushalt und Hygiene")
+        gone("Kategorie wählen")
+        tap("Icon und Farbe")
+        tapIcon("Rot")
+        rule.onNodeWithContentDescription("Hammer").performScrollTo().performClick()
+        shot("48-neu-icon")
+        tap("Fertig")
+        gone("Farbe der Kategorie")
+        waitFor("Selbst gewählt")
+        shot("48-neu-sheet")
+        tap("Eintragen")
+        rule.waitUntil(10_000) { app.repository.data.value!!.items.any { it.item.icon == "hammer" && it.item.color == 3 } }
+        gone("neu anlegen")
+        shot("48-neu-liste")
+        tap("Fugenkratzer")
+        waitFor("Selbst gewählt")
+        shot("48-neu-artikel")
     }
 
     @Test fun `alle Artikel gruppieren, sortieren und filtern`() {

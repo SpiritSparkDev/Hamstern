@@ -14,6 +14,7 @@ trap 'psql -q -d postgres -c "DROP DATABASE $db"' EXIT
 psql -q -v ON_ERROR_STOP=1 -d "$db" <<SQL
 \i ../../server/src/main/resources/db/migration/V1__accounts.sql
 \i ../../server/src/main/resources/db/migration/V2__listen_und_laeden.sql
+\i ../../server/src/main/resources/db/migration/V5__icon_und_farbe.sql
 CREATE TEMP TABLE _raw (line_no serial, line text);
 \copy _raw (line) FROM '$export_file' WITH (FORMAT csv, DELIMITER E'\x01', QUOTE E'\x02')
 CREATE TEMP TABLE _export AS SELECT string_agg(line, E'\n' ORDER BY line_no)::jsonb AS doc FROM _raw;
