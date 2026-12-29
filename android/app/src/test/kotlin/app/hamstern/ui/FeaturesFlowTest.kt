@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -107,7 +108,10 @@ class FeaturesFlowTest {
         shot("48-neu-vorschlag")
         tap("„Fugenkratzer“ neu anlegen")
         tap("Keine Kategorie")
+        waitFor("Kategorie wählen")
+        rule.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Haushalt und Hygiene"))
         tap("Haushalt und Hygiene")
+        gone("Kategorie wählen")
         tap("Icon und Farbe")
         tapIcon("Rot")
         rule.onNodeWithContentDescription("Hammer").performScrollTo().performClick()

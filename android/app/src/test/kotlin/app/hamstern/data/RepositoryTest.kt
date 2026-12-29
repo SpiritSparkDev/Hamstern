@@ -215,7 +215,7 @@ class RepositoryTest {
         assertTrue(data.undistributed.isEmpty())
 
         // Noch einmal: nachfragen, mit Menge nur die Menge ändern.
-        assertEquals(AddResult.OnOtherList("Milch", "Lidl und Rewe"), repo.quickAdd(inbox, "Milch"))
+        assertEquals(AddResult.OnOtherList(data.openItems.single().item.id, "Milch", "Lidl und Rewe"), repo.quickAdd(inbox, "Milch"))
         assertTrue(repo.quickAdd(inbox, "3 Milch") is AddResult.AlreadyOnList)
         data = repo.state { it.openItems.single().item.quantity == 3.0 }
         assertTrue(repo.quickAdd(inbox, "3 Milch", evenIfElsewhere = true) is AddResult.Added)
@@ -263,7 +263,7 @@ class RepositoryTest {
         assertEquals(Place(chainIds = setOf(rewe)), data.lastPlace["milch"])
 
         // Steht schon woanders: nachfragen statt doppelt eintragen.
-        assertEquals(AddResult.OnOtherList("Milch", "Rewe"), repo.quickAdd(inbox, "Milch"))
+        assertEquals(AddResult.OnOtherList(milk, "Milch", "Rewe"), repo.quickAdd(inbox, "Milch"))
 
         repo.undoAssign(before)
         data = repo.state { it.undistributed.size == 1 }
