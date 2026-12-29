@@ -49,12 +49,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.hamstern.R
+import app.hamstern.data.look
 import app.hamstern.data.AddResult
 import app.hamstern.data.AppData
 import app.hamstern.data.Product
 import app.hamstern.domain.normalize
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.ConfirmDialog
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
@@ -175,7 +176,7 @@ fun AssignSheet(data: AppData, ean: String, onDismiss: () -> Unit, onAssign: (Pr
             )
             results.forEach { product ->
                 Row(Modifier.fillMaxWidth().clickable { onAssign(product, product.name) }.heightIn(min = 52.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    CategoryTile(product.categoryId, data.tree, size = 34.dp, icon = product.icon)
+                    LookTile(product.look, data.tree, size = 34.dp)
                     Text(product.name, style = MaterialTheme.typography.bodyLarge)
                 }
             }

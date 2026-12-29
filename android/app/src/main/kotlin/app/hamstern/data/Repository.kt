@@ -219,7 +219,15 @@ data class ItemDraft(
     /** Person und Kostenanteil. */
     val requesters: Map<String, Double> = emptyMap(),
     val url: String? = null,
+    val icon: String? = null,
+    val color: Int? = null,
 )
+
+/** Wie ein Artikel aussieht. Leer bei Icon und Farbe = wie die Kategorie. */
+data class Look(val categoryId: String? = null, val icon: String? = null, val color: Int? = null)
+
+val Item.look get() = Look(categoryId, icon, color)
+val Product.look get() = Look(categoryId, icon, color)
 
 /** Wohin ein Artikel gehört: höchstens ein Anlass, beliebig viele Läden. Beides leer = noch nicht verteilt. */
 data class Place(val occasionId: String? = null, val chainIds: Set<String> = emptySet()) {
@@ -250,7 +258,7 @@ sealed interface AddResult {
     data class AlreadyOnList(val itemId: String, val name: String) : AddResult
 
     /** Beim Eintippen in den Topf: steht schon offen auf einer anderen Liste. */
-    data class OnOtherList(val name: String, val listName: String) : AddResult
+    data class OnOtherList(val itemId: String, val name: String, val listName: String) : AddResult
 
     /** Beim Eintippen auf eine Laden-Liste: stand schon bei einem anderen Laden und gilt jetzt für beide. */
     data class Joined(val name: String, val before: Placement) : AddResult
@@ -441,6 +449,25 @@ class Repository(
         return add(listId, parsed.name.replaceFirstChar { it.uppercase() }, guess, parsed.quantity, parsed.unit, evenIfElsewhere)
     }
 
+    /**
+     * Trägt etwas ein und legt dabei Kategorie, Icon und Farbe fest. Steht es schon irgendwo, bekommt es das Aussehen dort.
+     */
+    suspend fun addWithLook(listId: String, text: String, look: Look, evenIfElsewhere: Boolean = false): AddResult? = db.withTransaction {
+        val result = quickAdd(listId, text, evenIfElsewhere)
+        val id = when (result) {
+            is AddResult.Added -> result.itemId
+            is AddResult.AlreadyOnList -> result.itemId
+            is AddResult.OnOtherList -> result.itemId
+            is AddResult.Joined -> result.before.itemId
+            null -> null
+        }
+        id?.let { dao.item(it) }?.let { item ->
+            val product = learnLook(item.name, look, item)
+            dao.put(item.copy(productId = product?.id, categoryId = look.categoryId, icon = look.icon, color = look.color, updatedAt = now()))
+        }
+        result
+    }
+
     suspend fun addProduct(listId: String, product: Product, quantity: Double? = null, unit: String? = null): AddResult =
         add(listId, product.name, product, quantity, unit)
 
@@ -467,7 +494,7 @@ class Repository(
         val row = rows.firstOrNull { data.occasionOf(it.item) == null } ?: rows.firstOrNull() ?: return null
         val list = data.lists.firstOrNull { it.id == row.item.listId } ?: return null
         if (quantity != null && !list.isOccasion) return null
-        return AddResult.OnOtherList(row.item.name, data.describe(data.placeOf(row)).ifEmpty { list.name })
+        return AddResult.OnOtherList(row.item.id, row.item.name, data.describe(data.placeOf(row)).ifEmpty { list.name })
     }
 
     /** Ordnet Artikel einem Anlass und beliebig vielen Läden zu. Gibt zurück, wo sie vorher standen. */
@@ -530,6 +557,8 @@ class Repository(
             quantity = quantity,
             unit = unit,
             categoryId = product?.categoryId,
+            icon = product?.icon,
+            color = product?.color,
             addedBy = preferences.meId.value,
             createdAt = now,
             updatedAt = now,
@@ -544,7 +573,7 @@ class Repository(
     suspend fun updateItem(id: String, draft: ItemDraft) = db.withTransaction {
         val old = dao.item(id) ?: return@withTransaction
         val name = draft.name.trim()
-        val product = learnCategory(name, draft.categoryId, old)
+        val product = learnLook(name, Look(draft.categoryId, draft.icon, draft.color), old)
         dao.put(
             old.copy(
                 name = name,
@@ -552,6 +581,8 @@ class Repository(
                 quantity = draft.quantity,
                 unit = draft.unit,
                 categoryId = draft.categoryId,
+                icon = draft.icon,
+                color = draft.color,
                 note = draft.note?.trim()?.ifEmpty { null },
                 url = draft.url,
                 onlyAtChain = draft.onlyAtChain,
@@ -564,13 +595,14 @@ class Repository(
         dao.insertItemRequesters(draft.requesters.map { (person, share) -> ItemRequester(id, person, share) })
     }
 
-    /** Merkt sich eine selbst gewählte Kategorie als eigenes Produkt, damit sie nächstes Mal stimmt. */
-    private suspend fun learnCategory(name: String, categoryId: String?, old: Item): Product? {
+    /** Merkt sich selbst gewählte Kategorie, Icon und Farbe als eigenes Produkt, damit sie nächstes Mal stimmen. */
+    private suspend fun learnLook(name: String, chosen: Look, old: Item): Product? {
         val known = data.value?.products?.exact(name)
-        if (categoryId == null || known?.categoryId == categoryId) return known
-        if (categoryId == old.categoryId && normalize(name) == normalize(old.name)) return known
-        val product = if (known?.createdBy != null) known.copy(categoryId = categoryId, updatedAt = now())
-        else newProduct(name, categoryId)
+        // Eine Kategorie wegzulassen verlernt sie nicht, Icon und Farbe schon: Dann gelten wieder die der Kategorie.
+        val look = chosen.copy(categoryId = chosen.categoryId ?: known?.categoryId)
+        if (look == (known?.look ?: Look())) return known
+        if (look == old.look && normalize(name) == normalize(old.name)) return known
+        val product = (if (known?.createdBy != null) known else newProduct(name, null)).copy(categoryId = look.categoryId, icon = look.icon, color = look.color, updatedAt = now())
         dao.put(product)
         return product
     }

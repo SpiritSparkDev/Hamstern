@@ -96,6 +96,27 @@ class RepositoryTest {
         assertEquals(tofu, repo.state { d -> d.items.any { it.item.id != added.itemId } }.items.single().item.categoryId)
     }
 
+    @Test fun `Icon und Farbe gelten gleich beim Eintragen und beim nächsten Mal`() = runBlocking {
+        val list = newList()
+        val look = Look(Catalog.categoryId("Haushalt und Hygiene"), "hammer", 3)
+        val added = repo.addWithLook(list, "2x fugenkratzer", look) as AddResult.Added
+        val item = repo.state { it.products.exact("Fugenkratzer") != null && it.items.any { row -> row.item.icon != null } }.items.single().item
+        assertEquals(look, item.look)
+        assertEquals(2.0, item.quantity)
+
+        // Steht es schon da, bekommt es das neue Aussehen, ohne ein zweites Mal zu erscheinen.
+        assertTrue(repo.addWithLook(list, "Fugenkratzer", look.copy(icon = "tool")) is AddResult.AlreadyOnList)
+        repo.state { it.products.exact("Fugenkratzer")?.icon == "tool" }
+        repo.setItemDeleted(added.itemId, true)
+        repo.quickAdd(list, "Fugenkratzer")
+        val again = repo.state { d -> d.items.any { it.item.id != added.itemId } }.items.single().item
+        assertEquals(look.copy(icon = "tool"), again.look)
+
+        // Zurück auf das Aussehen der Kategorie, auch für das nächste Mal.
+        repo.updateItem(again.id, ItemDraft("Fugenkratzer", categoryId = look.categoryId))
+        assertEquals(Look(look.categoryId), repo.state { it.products.exact("Fugenkratzer")?.icon == null }.products.exact("Fugenkratzer")?.look)
+    }
+
     @Test fun `Aufnahme lernt, wo Artikel liegen`() = runBlocking {
         val list = newList()
         val store = repo.saveStore(null, Catalog.chainId("Lidl"), "Lidl Bahnhof", null)
@@ -194,7 +215,7 @@ class RepositoryTest {
         assertTrue(data.undistributed.isEmpty())
 
         // Noch einmal: nachfragen, mit Menge nur die Menge ändern.
-        assertEquals(AddResult.OnOtherList("Milch", "Lidl und Rewe"), repo.quickAdd(inbox, "Milch"))
+        assertEquals(AddResult.OnOtherList(data.openItems.single().item.id, "Milch", "Lidl und Rewe"), repo.quickAdd(inbox, "Milch"))
         assertTrue(repo.quickAdd(inbox, "3 Milch") is AddResult.AlreadyOnList)
         data = repo.state { it.openItems.single().item.quantity == 3.0 }
         assertTrue(repo.quickAdd(inbox, "3 Milch", evenIfElsewhere = true) is AddResult.Added)
@@ -242,7 +263,7 @@ class RepositoryTest {
         assertEquals(Place(chainIds = setOf(rewe)), data.lastPlace["milch"])
 
         // Steht schon woanders: nachfragen statt doppelt eintragen.
-        assertEquals(AddResult.OnOtherList("Milch", "Rewe"), repo.quickAdd(inbox, "Milch"))
+        assertEquals(AddResult.OnOtherList(milk, "Milch", "Rewe"), repo.quickAdd(inbox, "Milch"))
 
         repo.undoAssign(before)
         data = repo.state { it.undistributed.size == 1 }

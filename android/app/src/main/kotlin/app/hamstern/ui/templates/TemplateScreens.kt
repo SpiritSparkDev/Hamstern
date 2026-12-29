@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
+import app.hamstern.data.look
 import app.hamstern.data.AppData
 import app.hamstern.data.Visibility
 import app.hamstern.data.isOccasion
@@ -49,7 +50,7 @@ import app.hamstern.domain.scaleQuantity
 import app.hamstern.domain.toText
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
@@ -124,7 +125,7 @@ fun TemplateScreen(ui: Ui, data: AppData, id: String) {
                     Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { skipped = if (it) skipped - row.position else skipped + row.position }.heightIn(min = 56.dp).padding(horizontal = 16.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
-                    CategoryTile(data.products.guess(row.name)?.categoryId, data.tree)
+                    LookTile(data.products.guess(row.name)?.look, data.tree)
                     Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     formatQuantity(scaleQuantity(row.quantity, row.unit, template.servings, people), row.unit)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                     Checkbox(on, null)

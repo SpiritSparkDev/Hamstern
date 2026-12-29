@@ -7,6 +7,7 @@ hat zusätzlich überall `space_id`, dazu `owner_user_id` und `shared_once` an L
 |---|---|
 | [`V2__listen_und_laeden.sql`](../../server/src/main/resources/db/migration/V2__listen_und_laeden.sql) | PostgreSQL-Schema, eine Flyway-Migration des Servers |
 | [`V4__gemeinsamer_haushalt.sql`](../../server/src/main/resources/db/migration/V4__gemeinsamer_haushalt.sql) | Einladungen und Eigentümer privater Listen, nur auf dem Server |
+| [`V5__icon_und_farbe.sql`](../../server/src/main/resources/db/migration/V5__icon_und_farbe.sql) | Icon und Farbe an Artikel und Produkt |
 | `import.sql` | Spielt einen JSON-Export der App in eine leere Datenbank ein, nur für die Prüfung |
 | `check.sh` | Prüft Schema und Export gegen ein echtes PostgreSQL, läuft auch in der CI |
 
@@ -50,6 +51,8 @@ Deshalb gehört auf dem Server jede Zeile zu einem `space`, und `space_id` steck
   gehören zu ihrer Elternzeile und werden mit ihr zusammen ersetzt. `household_member` wird nur ergänzt.
 - **Lose Verweise** (SQLite erzwingt sie nicht) leert der Server, oder er lässt die Zeile weg, wenn sie ohne das Ziel
   keinen Sinn ergibt.
+- **Fehlende Felder** `icon` und `color` lässt der Server, wie sie sind. So nimmt eine ältere App, die sie nicht kennt, einem
+  Artikel nicht sein Aussehen.
 - **Private Listen** gehören auf dem Server einem Konto (`owner_user_id`), nicht einer Person, denn welche Person man ist, behauptet
   das Gerät. Private Artikel verweisen nur auf Produkte, die ohnehin geteilt sind.
 - **Gemeinsames wird privat:** Die anderen Geräte bekommen dafür eine gelöschte Zeile ohne Namen, gemerkt über `shared_once`.

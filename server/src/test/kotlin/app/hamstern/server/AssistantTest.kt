@@ -1,5 +1,7 @@
 package app.hamstern.server
 
+import app.hamstern.server.TestPhone.Companion.row
+import app.hamstern.server.TestPhone.Companion.id
 import app.hamstern.server.api.TokenResponse
 import app.hamstern.server.assistants.AssistantsResponse
 import app.hamstern.server.assistants.START_ASSORTMENTS
@@ -255,6 +257,20 @@ class AssistantTest {
 
         assertContains(client.tool(token, "remove_items", """{"names":["salami","Zimt"]}""").first, "„Zimt“ steht auf keiner Liste")
         assertEquals(setOf("Toast", "Schnittlauch", "Sahne"), client.openItems(account).map { it.text("name") }.toSet())
+    }
+
+    @Test
+    fun `an own product brings its icon and color`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        val own = row(
+            "id" to id(), "name" to "Fugenkratzer", "category_id" to phone.dairy, "icon" to "tool", "color" to 3, "created_by" to phone.person,
+            "updated_at" to TestPhone.OLD, "deleted_at" to null,
+        )
+        client.sync(account, phone.export(phone.tables + ("product" to phone.tables.getValue("product") + own))).tables()
+        client.tool(token, "add_items", """{"items":[{"name":"fugenkratzer"}]}""")
+        val item = client.openItems(account).single()
+        assertEquals(listOf(phone.dairy, "tool", "3"), listOf(item.text("category_id"), item.text("icon"), item.text("color")))
     }
 
     @Test

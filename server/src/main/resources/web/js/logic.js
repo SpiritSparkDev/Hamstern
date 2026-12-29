@@ -282,6 +282,7 @@ export class Book {
         const newer = !known || time(item.checked_at) >= known.last;
         found.set(key, {
           name: newer ? item.name : known.name, category_id: newer ? item.category_id : known.category_id,
+          icon: newer ? item.icon : known.icon, color: newer ? item.color : known.color,
           times: (known?.times ?? 0) + 1, last: Math.max(known?.last ?? 0, time(item.checked_at)),
         });
       }
@@ -549,7 +550,7 @@ export class Book {
       const others = this.items.filter((item) => !item.checked && !this.isInbox(item.list_id) && normalize(item.name) === key);
       const other = others.find((item) => !this.isOccasion(item.list_id)) ?? others[0];
       // Mit Menge ist bei einem Laden gemeint, wie viel es werden soll. Das erledigt add.
-      if (other && (parsed.quantity == null || this.isOccasion(other.list_id))) return { kind: 'elsewhere', name: other.name, listName: this.describe(this.placeOf(other)) || this.list(other.list_id).name };
+      if (other && (parsed.quantity == null || this.isOccasion(other.list_id))) return { kind: 'elsewhere', id: other.id, name: other.name, listName: this.describe(this.placeOf(other)) || this.list(other.list_id).name };
     }
     return this.add(listId, capitalize(parsed.name).slice(0, 120), parsed.quantity, parsed.unit, evenIfElsewhere);
   }
@@ -580,7 +581,8 @@ export class Book {
     // Nur verknüpfen, wenn es wirklich dieses Produkt ist, nicht bloß eine Vermutung zur Kategorie.
     const known = product && normalize(product.name) === key ? this.keep(product) : null;
     const item = this.put('item', {
-      id: crypto.randomUUID(), list_id: listId, name, quantity, unit, category_id: product?.category_id ?? null, note: null, url: null,
+      id: crypto.randomUUID(), list_id: listId, name, quantity, unit, category_id: product?.category_id ?? null,
+      icon: product?.icon ?? null, color: product?.color ?? null, note: null, url: null,
       product_id: known?.id ?? null,
       only_at_chain: false, added_by: this.meId, checked: false, checked_by: null, checked_at: null, checked_store_id: null, checked_chain_id: null,
       created_at: this.stamp(), deleted_at: null, chain_ids: chainId ? [chainId] : [], requesters: [],
@@ -631,14 +633,25 @@ export class Book {
     if (item && item.quantity !== quantity) this.put('item', { ...item, quantity });
   }
 
-  /** draft: name, quantity, unit, category_id, note, url, only_at_chain, requesters, place */
+  /**
+   * Trägt etwas ein und legt dabei Kategorie, Icon und Farbe fest. look: { category_id, icon, color }. Steht es schon
+   * irgendwo, bekommt es das Aussehen dort.
+   */
+  addWithLook(listId, text, look, evenIfElsewhere = false) {
+    const result = this.quickAdd(listId, text, evenIfElsewhere);
+    const item = this.item(result?.id);
+    if (item) this.updateItem(item.id, { ...look, name: item.name, place: this.placeOf(item) });
+    return result;
+  }
+
+  /** draft: name, quantity, unit, category_id, icon, color, note, url, only_at_chain, requesters, place */
   updateItem(id, draft) {
     const old = this.item(id);
     if (!old) return;
     const { place: target, ...fields } = draft;
     // Eigene Produkte sehen alle im Haushalt, und ihr Name könnte ein Geschenk verraten.
     const isPrivate = this.isPrivate(target.occasionId ?? old.list_id);
-    const product = this.keep(isPrivate ? this.products.exact(draft.name) : this.learnCategory(draft.name, draft.category_id, old));
+    const product = this.keep(isPrivate ? this.products.exact(draft.name) : this.learnLook(draft.name, draft, old));
     this.put('item', { ...old, ...fields, product_id: product?.id ?? null });
     this.assign(id, target);
   }
@@ -648,13 +661,15 @@ export class Book {
     if (item) this.put('item', { ...item, deleted_at: this.stamp() });
   }
 
-  /** Merkt sich eine selbst gewählte Kategorie als eigenes Produkt, damit sie nächstes Mal stimmt. */
-  learnCategory(name, categoryId, old) {
+  /** Merkt sich selbst gewählte Kategorie, Icon und Farbe als eigenes Produkt, damit sie nächstes Mal stimmen. */
+  learnLook(name, draft, old) {
     const known = this.products.exact(name);
-    if (!categoryId || known?.category_id === categoryId) return known;
-    if (categoryId === old.category_id && normalize(name) === normalize(old.name)) return known;
+    // Eine Kategorie wegzulassen verlernt sie nicht, Icon und Farbe schon: Dann gelten wieder die der Kategorie.
+    const look = { category_id: draft.category_id ?? known?.category_id ?? null, icon: draft.icon ?? null, color: draft.color ?? null };
+    const same = (row) => look.category_id === (row?.category_id ?? null) && look.icon === (row?.icon ?? null) && look.color === (row?.color ?? null);
+    if (same(known) || (same(old) && normalize(name) === normalize(old.name))) return known;
     // Ohne Person (noch kein Handy verbunden) lässt sich Eigenes nicht vom Startkatalog unterscheiden.
-    if (known && (known.created_by || !this.meId)) return this.put('product', { ...known, category_id: categoryId });
-    return this.put('product', { id: crypto.randomUUID(), name, category_id: categoryId, icon: null, created_by: this.meId, deleted_at: null });
+    if (known && (known.created_by || !this.meId)) return this.put('product', { ...known, ...look });
+    return this.put('product', { id: crypto.randomUUID(), name, ...look, created_by: this.meId, deleted_at: null });
   }
 }

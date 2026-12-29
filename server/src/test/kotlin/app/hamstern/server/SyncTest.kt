@@ -18,6 +18,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -74,6 +75,30 @@ class SyncTest {
         val older = client.sync(account, phone.export()).tables()
         assertEquals("Toast", older.rows("item").single().text("name"))
         assertEquals(phone.lidl, older.rows("item_chain").single().text("chain_id"))
+    }
+
+    @Test
+    fun `icon and color survive a change from an older app`() = withApp { client ->
+        val account = client.newAccount()
+        val item = id()
+        phone.tables["product"] = phone.tables.getValue("product").map { JsonObject(it + row("color" to 4)) }
+        phone.tables["item"] = listOf(phone.item(item, phone.inbox, "Fugenkratzer", more = arrayOf("icon" to "tool", "color" to 3)))
+        client.sync(account, phone.export()).tables()
+
+        // Die ältere App kennt die Felder nicht und schickt sie gar nicht erst.
+        phone.tables["product"] = phone.tables.getValue("product").map { JsonObject(it - "color" + row("updated_at" to "2026-12-02T10:00:00Z")) }
+        phone.tables["item"] = listOf(phone.item(item, phone.inbox, "Fugenkratzer", "2026-12-02T10:00:00Z", "quantity" to 2))
+        val kept = client.sync(account, phone.export()).tables()
+        assertEquals("4", kept.rows("product").single().text("color"))
+        val row = kept.rows("item").single()
+        assertEquals(listOf("tool", "3"), listOf(row.text("icon"), row.text("color")))
+        assertEquals(0, row.text("quantity")!!.toBigDecimal().compareTo("2".toBigDecimal()))
+
+        // Eine neue App, die sie leert, meint das auch so.
+        phone.tables["item"] = listOf(phone.item(item, phone.inbox, "Fugenkratzer", "2026-12-03T10:00:00Z", "icon" to null, "color" to null))
+        val cleared = client.sync(account, phone.export()).tables().rows("item").single()
+        assertNull(cleared.text("icon"))
+        assertNull(cleared.text("color"))
     }
 
     @Test

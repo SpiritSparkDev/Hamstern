@@ -100,6 +100,8 @@ data class Product(
     @SerialName("category_id") @ColumnInfo("category_id") val categoryId: String?,
     /** Icon-Name; leer = Icon der Kategorie. */
     val icon: String? = null,
+    /** Nummer in LocalTints; leer = Farbe der Kategorie. */
+    val color: Int? = null,
     @SerialName("created_by") @ColumnInfo("created_by") val createdBy: String?,
     @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
     @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
@@ -146,6 +148,9 @@ data class Item(
     val quantity: Double? = null,
     val unit: String? = null,
     @SerialName("category_id") @ColumnInfo("category_id") val categoryId: String?,
+    /** Selbst gewähltes Icon und Farbe, wie bei [Product]. Leer = wie die Kategorie. */
+    val icon: String? = null,
+    val color: Int? = null,
     val note: String? = null,
     /** Link zum Produkt in einem Online-Shop. */
     val url: String? = null,

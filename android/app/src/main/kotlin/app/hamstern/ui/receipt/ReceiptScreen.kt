@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hamstern.R
+import app.hamstern.data.look
 import app.hamstern.data.AppData
 import app.hamstern.data.Feature
 import app.hamstern.data.Item
@@ -62,7 +63,7 @@ import app.hamstern.domain.toReviewLine
 import app.hamstern.receipt.ReadState
 import app.hamstern.ui.Routes
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.EmptyState
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.Ic
@@ -304,7 +305,7 @@ private fun AssignSheet(data: AppData, line: ReviewLine, cart: List<ReviewLine>,
             )
             results.forEach { p ->
                 Row(Modifier.fillMaxWidth().clickable { onAssign(p.name, null) }.heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    CategoryTile(p.categoryId, data.tree, size = 34.dp, icon = p.icon)
+                    LookTile(p.look, data.tree, size = 34.dp)
                     Text(p.name, style = MaterialTheme.typography.bodyLarge)
                 }
             }

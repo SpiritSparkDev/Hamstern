@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.hamstern.R
+import app.hamstern.data.look
 import app.hamstern.data.AppData
 import app.hamstern.data.Place
 import app.hamstern.data.Placement
@@ -36,7 +37,7 @@ import app.hamstern.data.Repository
 import app.hamstern.domain.formatQuantity
 import app.hamstern.domain.normalize
 import app.hamstern.ui.Ui
-import app.hamstern.ui.components.CategoryTile
+import app.hamstern.ui.components.LookTile
 import app.hamstern.ui.components.HamsternTopBar
 import app.hamstern.ui.components.MainButton
 
@@ -97,7 +98,7 @@ fun DistributeScreen(ui: Ui, data: AppData) {
                         .heightIn(min = 60.dp).padding(start = 16.dp, end = 20.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
-                    CategoryTile(row.item.categoryId, data.tree)
+                    LookTile(row.item.look, data.tree)
                     Column(Modifier.weight(1f)) {
                         Text(row.item.name, style = MaterialTheme.typography.titleMedium)
                         val details = listOfNotNull(formatQuantity(row.item.quantity, row.item.unit), last?.let { "zuletzt $it" })
