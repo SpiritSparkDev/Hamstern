@@ -52,7 +52,7 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
 /** Steht in /health und muss zu version in build.gradle.kts passen. */
-const val API_VERSION = "0.14.0"
+const val API_VERSION = "0.15.0"
 
 /** Mit "webseite" als Argument legt das Programm nur die Dateien der Webseite in den Ordner WEB_DIR, siehe start.sh. */
 fun main(args: Array<String>) {
