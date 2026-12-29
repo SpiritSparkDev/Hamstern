@@ -40,7 +40,7 @@ private val SKIP_WORDS = listOf("zwischensumme", "mwst", "steuer", "netto umsatz
 private val DEPOSIT_WORDS = listOf("pfand", "leergut", "einweg", "mehrweg")
 private val DISCOUNT_WORDS = listOf("rabatt", "nachlass", "preisvorteil", "coupon", "ersparnis", "aktion", "gutschein", "lidl plus")
 
-private val CHAIN_NAMES = listOf("Rewe", "Edeka", "Lidl", "Globus", "Netto", "Rossmann", "dm")
+private val CHAIN_NAMES = listOf("Rewe", "Edeka", "Lidl", "Globus", "Kaufland", "Netto", "Rossmann", "dm")
 
 /**
  * Liest den Text eines deutschen Kassenzettels. Die Ketten drucken verschieden, gemeinsam ist: Artikelname links, Betrag
