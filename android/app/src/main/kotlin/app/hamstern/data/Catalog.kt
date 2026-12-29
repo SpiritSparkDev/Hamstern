@@ -162,7 +162,7 @@ object Catalog {
 
     val chains: List<Pair<Chain, List<ChainCategory>>> = listOf(
         Triple("Netto", 0xFFFFD500, GROCERY_AREAS), Triple("Globus", 0xFF4E8B2B, GROCERY_AREAS), Triple("Edeka", 0xFF1D4F9C, GROCERY_AREAS),
-        Triple("Rewe", 0xFFC4122F, GROCERY_AREAS), Triple("Lidl", 0xFF0B63B5, GROCERY_AREAS),
+        Triple("Rewe", 0xFFC4122F, GROCERY_AREAS), Triple("Lidl", 0xFF0B63B5, GROCERY_AREAS), Triple("Kaufland", 0xFFD9480F, GROCERY_AREAS),
         Triple("dm", 0xFF5A3D99, DRUGSTORE_AREAS), Triple("Rossmann", 0xFFD6467E, DRUGSTORE_AREAS),
     ).map { (name, color, areas) ->
         val id = chainId(name)

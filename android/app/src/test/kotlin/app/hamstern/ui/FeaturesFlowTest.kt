@@ -91,7 +91,7 @@ class FeaturesFlowTest {
         start(byHand = false)
         type("Was brauchst du?", "2 l Milch")
         rule.onNode(hasSetTextAction()).performImeAction()
-        waitFor("Milch steht jetzt auf Edeka, Globus, Lidl, Netto und Rewe")
+        waitFor("Milch steht jetzt auf Edeka, Globus, Kaufland, Lidl, Netto und Rewe")
         waitFor("Alles verteilt")
         shot("49-gleich-verteilt")
         tap("Läden")
