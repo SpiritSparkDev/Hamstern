@@ -329,3 +329,41 @@ test('private lists stay out of the automatic distribution', () => {
   assert.deepEqual([book.quickAdd(book.inbox.id, '2 Milch').shops, named('Milch').length], ['Lidl und Rewe', 2]);
   assert.deepEqual([on(own), named('Milch').find((item) => item.list_id === own.id).quantity], [['Milch'], null]);
 });
+
+test('shows everything that is needed, grouped, sorted and filtered', () => {
+  const rewe = chain('Rewe');
+  const lidl = chain('Lidl');
+  const add = (name, target) => { const { id } = book.quickAdd(book.inbox.id, name); book.assign(id, target); return id; };
+  add('Milch', place(null, [rewe, lidl]));
+  const apples = add('Äpfel', place(null, [rewe]));
+  const party = book.newList('Party');
+  add('Bier', place(party.id, [lidl]));
+  add('Seife', place());
+  book.setChecked(add('Brot', place(null, [rewe])), true);
+  const names = (options) => book.overview(options).groups.map(({ title, items }) => [title, items.map((item) => item.name)]);
+  const only = (filter) => book.overview({ sort: 'name', filter }).open.map((item) => item.name);
+
+  assert.deepEqual(names(), [['Obst und Gemüse', ['Äpfel']], ['Kühlregal und Molkereiprodukte', ['Milch']], ['Getränke', ['Bier']], ['Haushalt und Hygiene', ['Seife']]]);
+  assert.deepEqual(names({ group: 'place' }), [['Lidl', ['Bier', 'Milch']], ['Rewe', ['Äpfel', 'Milch']], ['Party', ['Bier']], ['Noch zu verteilen', ['Seife']]]);
+  assert.deepEqual(names({ group: 'none', sort: 'newest' }), [[null, ['Seife', 'Bier', 'Äpfel', 'Milch']]]);
+  assert.deepEqual(names({ group: 'none', sort: 'oldest' }), [[null, ['Milch', 'Äpfel', 'Bier', 'Seife']]]);
+  assert.deepEqual(names({ group: 'none', sort: 'category' }), [[null, ['Äpfel', 'Milch', 'Bier', 'Seife']]]);
+  assert.deepEqual(names({ group: 'wisher' }), [['Für alle', ['Äpfel', 'Bier', 'Milch', 'Seife']]]);
+
+  const food = book.categories.find((category) => category.name === 'Nahrungsmittel').id;
+  assert.deepEqual(only({ places: new Set([rewe]) }), ['Äpfel', 'Milch']);
+  assert.deepEqual(only({ places: new Set([rewe, party.id]) }), ['Äpfel', 'Bier', 'Milch']);
+  assert.deepEqual(only({ places: new Set([lidl]), categories: new Set([food]), query: 'mil' }), ['Milch']);
+  assert.deepEqual(names({ group: 'place', filter: { places: new Set([rewe]) } }), [['Rewe', ['Äpfel', 'Milch']]]);
+  assert.deepEqual(only({ places: new Set(['inbox']) }), ['Seife']);
+  assert.deepEqual([book.overview().total, book.overview().bought.length], [4, 0]);
+  assert.deepEqual(book.overview({ filter: { bought: true } }).bought.map((item) => item.name), ['Brot']);
+
+  // Der Filter bleibt abwählbar, auch wenn dort nichts mehr offen ist.
+  const filter = { places: new Set([rewe]) };
+  assert.equal(book.overview({ filter }).choices.places.find((choice) => choice.id === rewe).count, 2);
+  book.setChecked(apples, true);
+  named('Milch').forEach((item) => book.setChecked(item.id, true));
+  assert.deepEqual(book.overview({ filter }).groups, []);
+  assert.equal(book.overview({ filter }).choices.places.find((choice) => choice.id === rewe).count, 0);
+});
