@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -91,7 +92,7 @@ class FeaturesFlowTest {
         start(byHand = false)
         type("Was brauchst du?", "2 l Milch")
         rule.onNode(hasSetTextAction()).performImeAction()
-        waitFor("Milch steht jetzt auf Edeka, Globus, Lidl, Netto und Rewe")
+        waitFor("Milch steht jetzt auf Edeka, Globus, Kaufland, Lidl, Netto und Rewe")
         waitFor("Alles verteilt")
         shot("49-gleich-verteilt")
         tap("Läden")
@@ -124,6 +125,59 @@ class FeaturesFlowTest {
         shot("48-neu-artikel")
     }
 
+    @Test fun `alle Artikel gruppieren, sortieren und filtern`() {
+        start(byHand = false)
+        type("Was brauchst du?", "2 l Milch, Äpfel, Bananen, 6 Eier, Tiefkühlpizza, Zahnpasta, Kaffee, Glühbirne")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        waitFor("Alle Artikel")
+        waitFor("Alles verteilt")
+        shot("45-startseite")
+        tap("Alle Artikel")
+        waitFor("Obst und Gemüse (2)")
+        waitFor("8 Artikel")
+        shot("46-alle-artikel")
+
+        tapIcon("Gruppieren")
+        waitFor("Unterkategorie")
+        shot("47-gruppieren")
+        tap("Laden oder Liste")
+        waitFor("Edeka (")
+        tapIcon("Sortieren")
+        tap("Neueste zuerst")
+        waitFor("Neueste zuerst")
+
+        tap("Filter")
+        waitFor("Was willst du sehen?")
+        rule.onNode(hasText("Rewe (", substring = true) and hasClickAction()).performClick()
+        rule.onNode(hasText("Obst und Gemüse (2)") and hasClickAction()).performClick()
+        waitFor("2 Artikel anzeigen")
+        shot("48-filter")
+        tap("2 Artikel anzeigen")
+        gone("Was willst du sehen?")
+        waitFor("2 von 8 Artikeln")
+        waitFor("Rewe (2)")
+        gone("Edeka (")
+        gone("Milch")
+        shot("48-gefiltert")
+
+        rule.onNodeWithContentDescription("Äpfel abhaken").performClick()
+        waitFor("1 von 7 Artikeln")
+        tapIcon("Filter zurücksetzen")
+        tapIcon("Gruppieren")
+        tap("Ohne Gruppen")
+        tapIcon("Suchen")
+        type("In allen Artikeln suchen", "milch")
+        waitFor("1 von 7 Artikeln")
+        gone("Bananen")
+
+        // Gruppierung und Sortierung bleiben, Suche und Filter nicht.
+        tapIcon("Zurück")
+        tap("Alle Artikel")
+        waitFor("Ohne Gruppen")
+        waitFor("Neueste zuerst")
+        waitFor("Bananen")
+    }
+
     @Test fun `eintippen, Vorlage, ausverkauft`() {
         start()
         type("Was brauchst du?", "2 l Milch, 6 Eier und 1 Brot")
@@ -139,6 +193,8 @@ class FeaturesFlowTest {
         rule.onNode(hasSetTextAction()).performImeAction()
         waitFor("2 Artikel eingetragen")
 
+        // Die Meldung liegt sonst über der Zeile.
+        gone("2 Artikel eingetragen")
         scrollTo("Vorlagen und Rezepte")
         tap("Vorlagen und Rezepte")
         waitFor("Pfannkuchen")

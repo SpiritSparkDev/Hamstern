@@ -2,12 +2,13 @@
 import { connectDialog } from './connect.js';
 import { byId, h, icon, replaceContent, toast } from './dom.js';
 import { householdDialog, joinDialog, pendingInvite } from './household.js';
-import { Book, isEmptyPlace, place } from './logic.js';
+import { Book, GROUPINGS, SORTINGS, isEmptyPlace, place } from './logic.js';
 import { categoryTile } from './looks.js';
 import { badge, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
 import { Session, Sync } from './sync.js';
 import { countItems, formatQuantity, normalize, splitEntries } from './text.js';
 
+const ALL = 'alle'; // Kennung der Ansicht mit allen Artikeln
 const MAX_BOUGHT = 30;
 const MAX_ON_CARD = 6; // mehr zeigt erst die Liste selbst
 const MAX_QUICK_SHOPS = 6; // Läden zum direkten Antippen neben jedem Artikel
@@ -226,7 +227,7 @@ function render() {
   document.title = current ? `${current.name} · Hamstern` : 'Hamstern';
   if (current) {
     if (open?.key !== current.key) {
-      open = newListView(current);
+      open = current.key === ALL ? newAllView() : newListView(current);
       byId('list').replaceChildren(...open.children);
     }
     open.render(current);
@@ -239,6 +240,7 @@ function render() {
 
 /** Was hinter einer Kennung steckt. `list` fehlt, solange für einen Laden noch nichts notiert ist. */
 function resolve(id) {
+  if (id === ALL) return { key: ALL, name: 'Alle Artikel' };
   const chain = book.chain(id) ?? book.chain(book.list(id)?.default_chain_id);
   const list = book.chain(id) ? book.listForChain(id) : book.list(id);
   if (list?.is_inbox || (!list && !chain)) return null;
@@ -292,6 +294,7 @@ function renderNav(current) {
 
   replaceContent(byId('nav'), [
     target(row(null, 'Übersicht', icon('home'), book.undistributed.length), 'inbox', () => book.inbox),
+    row(ALL, 'Alle Artikel', icon('list-details'), book.items.filter((item) => !item.checked).length),
     group('Läden', [...shops.map(shopRow), ...extra.map(listRow)], add('Laden hinzufügen', 'add-shop', () => nameDialog('Laden hinzufügen', '', 'Hinzufügen', (name) => { show(change(() => book.addShop(name)).default_chain_id); }))),
     group('Listen für Anlässe', book.occasions.filter((list) => !book.isPrivate(list.id)).map(listRow), add('Neue Liste', 'add-list', () => newList(false))),
     group('Nur für dich', personal.map(listRow), add('Neue private Liste', 'add-private', () => newList(true))),
@@ -542,6 +545,96 @@ function newListView({ key }) {
       details.hidden = done.length === 0;
       summary.textContent = `Eingekauft (${done.length})`;
       replaceContent(bought, done.slice(0, MAX_BOUGHT).map((item) => checkRow(item, list)));
+    },
+  };
+}
+
+// --- Alle Artikel: was man insgesamt braucht, zum Gruppieren, Sortieren und Filtern ------------------------
+
+/** Gruppierung und Sortierung merkt sich der Browser. Filter nicht, sonst fehlt beim nächsten Mal scheinbar etwas. */
+const VIEW_KEY = 'hamstern-alle-artikel';
+function savedView() {
+  try {
+    const { group, sort } = JSON.parse(localStorage.getItem(VIEW_KEY)) ?? {};
+    return { group: group in GROUPINGS ? group : 'category', sort: sort in SORTINGS ? sort : 'name' };
+  } catch {
+    return { group: 'category', sort: 'name' };
+  }
+}
+
+/** Steht für „keine bestimmte Liste“: Jede Zeile zeigt dann alle ihre Läden, und Ziehen fügt einen Laden hinzu. */
+const ANYWHERE = { id: ALL, is_inbox: false, default_chain_id: null };
+
+function newAllView() {
+  const options = savedView();
+  const noFilter = () => ({ query: '', places: new Set(), categories: new Set(), persons: new Set(), bought: false });
+  let filter = noFilter();
+
+  const progress = h('p', { class: 'muted' });
+  const search = h('input', { type: 'search', placeholder: 'Suchen', 'aria-label': 'In allen Artikeln suchen', autocomplete: 'off', enterkeyhint: 'search', oninput: () => { filter.query = search.value; render(); } });
+  const selects = {};
+  const choose = (label, name, choices) => {
+    const select = selects[name] = h('select', { onchange: () => {
+      options[name] = select.value;
+      try { localStorage.setItem(VIEW_KEY, JSON.stringify(options)); } catch { /* Dann gilt es nur bis zum Neuladen. */ }
+      render();
+    } }, Object.entries(choices).map(([value, text]) => h('option', { value, selected: value === options[name] }, text)));
+    return h('label', {}, label, select);
+  };
+  const filterButton = h('button', { type: 'button', class: 'filter-button', 'aria-expanded': 'false', 'aria-controls': 'all-filter', onclick: () => {
+    panel.hidden = !panel.hidden;
+    filterButton.setAttribute('aria-expanded', String(!panel.hidden));
+  } });
+  const panel = h('div', { class: 'panel filter', id: 'all-filter', hidden: true });
+  const result = h('span', { role: 'status' });
+  const reset = h('div', { class: 'filter-result' }, result, h('button', { type: 'button', class: 'plain', onclick: () => { filter = noFilter(); search.value = ''; render(); } }, 'Filter zurücksetzen'));
+  const groups = h('div', { class: 'groups' });
+  const empty = h('p', { class: 'empty' });
+
+  const chips = (title, kind, choices) => choices.length > 0 && h('div', { role: 'group', 'aria-label': title }, h('h3', {}, title), h('div', { class: 'chips' }, choices.map(({ id, name, count }) => {
+    const chain = kind === 'places' && book.chain(id);
+    const chip = h('button', { type: 'button', class: chain ? 'chip shop' : 'chip', 'aria-pressed': String(filter[kind].has(id)), 'data-key': `${kind} ${id}`, onclick: () => {
+      if (!filter[kind].delete(id)) filter[kind].add(id);
+      render();
+    } }, `${name} (${count})`);
+    return chain ? paint(chip, chain) : chip;
+  })));
+  const boughtBox = () => {
+    const box = h('input', { type: 'checkbox', checked: filter.bought, 'data-key': 'bought', onchange: () => { filter.bought = box.checked; render(); } });
+    return h('label', { class: 'check' }, box, 'Auch Eingekauftes der letzten 24 Stunden');
+  };
+  const section = (key, title, items, list) => {
+    const rows = items.map((item) => checkRow(item, list, { extra: list === ANYWHERE && !item.checked && book.isInbox(item.list_id) && 'noch zu verteilen' }));
+    // Derselbe Artikel kann in mehreren Gruppen stehen, der Fokus soll in seiner bleiben.
+    rows.forEach((row) => row.querySelectorAll('[data-key]').forEach((element) => { element.dataset.key = `${key} ${element.dataset.key}`; }));
+    return h('section', { class: 'group' }, title && h('h3', {}, title, ' ', h('span', { class: 'count' }, String(items.length))), h('ul', { class: 'items panel' }, rows));
+  };
+
+  return {
+    key: ALL,
+    children: [
+      h('header', { class: 'list-head' }, h('div', { class: 'list-title' }, h('h2', {}, 'Alle Artikel'), progress)),
+      h('div', { class: 'entry-bar' }, entryBox(book, 'Was fehlt? Zum Beispiel 2 l Milch, 6 Eier', (text) => addAll(book.inbox?.id, text))),
+      h('div', { class: 'toolbar' }, search, choose('Gruppieren', 'group', GROUPINGS), choose('Sortieren', 'sort', SORTINGS), filterButton),
+      panel, reset, groups, empty,
+    ],
+    render() {
+      const { total, open: rest, groups: found, bought, choices } = book.overview({ ...options, filter });
+      // Allein führen die Gruppen nach Personen zu nichts.
+      for (const option of selects.group.options) option.hidden = book.persons.length < 2 && ['wisher', 'adder'].includes(option.value) && !option.selected;
+      progress.textContent = total ? `${countItems(total)} offen` : 'Nichts offen';
+      const active = filter.places.size + filter.categories.size + filter.persons.size + Number(filter.bought);
+      filterButton.replaceChildren(icon('filter'), active ? `Filter (${active})` : 'Filter');
+      filterButton.classList.toggle('active', active > 0);
+      replaceContent(panel, [chips('Läden und Listen', 'places', choices.places), chips('Kategorien', 'categories', choices.categories), chips('Von oder für', 'persons', choices.persons), boughtBox()].filter(Boolean));
+      reset.hidden = !active && !filter.query.trim();
+      result.textContent = `${rest.length} von ${total} Artikeln`;
+      replaceContent(groups, [
+        ...found.map((entry) => section(entry.key, entry.title, entry.items, book.listForChain(entry.place) ?? book.list(entry.place) ?? ANYWHERE)),
+        ...(bought.length ? [section('bought', 'Eingekauft', bought, ANYWHERE)] : []),
+      ]);
+      empty.hidden = rest.length + bought.length > 0;
+      empty.textContent = total ? 'Dazu passt gerade nichts.' : 'Hier steht noch nichts. Was du einträgst, kommt gleich in alle Läden, die es führen.';
     },
   };
 }

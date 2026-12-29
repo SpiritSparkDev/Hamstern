@@ -13,7 +13,7 @@ spray bath toilet-paper wash-machine device-laptop shirt paw pepper coffee beer 
 plant-2 leaf pig pizza bulb battery-2 shoe tools-kitchen-2 pill cake wheat sausage headphones hanger
 dental trash package plus check arrow-left chevron-right arrow-up arrow-down filter barcode basket
 list-check settings pencil dots-vertical map-pin building-store route eye eye-off download upload flag
-arrow-back-up circle-check bone robot
+arrow-back-up circle-check bone robot list-details search arrows-sort layout-list
 cherry lemon melon avocado mushroom salad nut baguette egg-fried burger salt teapot mug glass-champagne
 glass-cocktail shopping-bag paper-bag bucket wiper cooker microwave blender fridge grill candle flame
 lamp armchair bed window brush perfume razor-electric bandage vaccine-bottle eyeglass heart baby-bottle

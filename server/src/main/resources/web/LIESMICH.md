@@ -8,7 +8,7 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `css/hamstern.css` | Aussehen, Farben stehen ganz oben |
 | `js/logic.js` | Regeln: eintragen, verteilen, abhaken, ändern |
 | `js/text.js` | Versteht Eingaben wie „2 l Milch“, sucht Produkte |
-| `js/app.js`, `js/parts.js`, `js/dom.js` | Oberfläche: Übersicht, Listen, Seitenleiste, Fenster |
+| `js/app.js`, `js/parts.js`, `js/dom.js` | Oberfläche: Übersicht, alle Artikel, Listen, Seitenleiste, Fenster |
 | `js/looks.js` | Icons und Farben zur Auswahl für einen Artikel |
 | `js/household.js` | Gemeinsamer Haushalt: einladen, beitreten, verlassen |
 | `js/connect.js` | QR-Code, mit dem sich die App anmeldet |

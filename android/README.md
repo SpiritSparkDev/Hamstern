@@ -9,6 +9,8 @@ Mindestens Android 8.0.
 - Alles in ein Feld eintippen: Es kommt gleich in alle Läden, die es laut Sortiment führen (`data/Assortments.kt`).
   Unbekanntes landet in einem gemeinsamen Topf und wird von Hand verteilt
 - Eine Liste pro Laden im Tab „Läden“, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
+- „Alle Artikel“ auf der Startseite zeigt alles Offene auf einmal, nach Kategorie, Laden oder Person gruppiert, sortierbar
+  und filterbar (`domain/Overview.kt`, auf der Webseite `overview()` in `js/logic.js`)
 - Rund 1.900 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
 - Kategorie, Icon und Farbe für eigene Artikel, gleich beim Eintippen oder später am Artikel. Hamstern merkt sie sich
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“

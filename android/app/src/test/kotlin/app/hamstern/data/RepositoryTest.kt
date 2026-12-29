@@ -129,9 +129,11 @@ class RepositoryTest {
         repo.setChecked(eggs, true)
         repo.finishShopping()
 
-        val layout = repo.state { it.layout(store).walkCount == 1 }.layout(store)
+        // Aufnahme, Bereiche und Artikel kommen aus getrennten Abfragen. Kurz kann die Aufnahme schon da sein, der Rest noch nicht.
+        val eggShelf = Catalog.categoryId("Butter und Eier")
+        val layout = repo.state { data -> data.layout(store).let { it.walkCount == 1 && it.zones.size == 2 && it.zoneFor(eggShelf, tree) != null } }.layout(store)
         assertEquals(listOf("Getränke", "Backwaren und Frühstück"), layout.zones.map { it.zone.name })
-        assertEquals("Backwaren und Frühstück", layout.zoneFor(Catalog.categoryId("Butter und Eier"), tree)?.name)
+        assertEquals("Backwaren und Frühstück", layout.zoneFor(eggShelf, tree)?.name)
         assertEquals(null, repo.preferences.session.value)
     }
 

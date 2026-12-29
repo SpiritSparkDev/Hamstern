@@ -85,6 +85,18 @@ fun HomeScreen(ui: Ui, data: AppData) {
                 }
             }
             item { JoinShopping(ui, data) }
+            if (Feature.ALL_ITEMS in data && data.openItems.isNotEmpty()) item {
+                Panel(onClick = { ui.nav.navigate(Routes.ALL_ITEMS) }) {
+                    Row(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                        Ic(R.drawable.ic_list_details, null)
+                        Column(Modifier.weight(1f)) {
+                            Text("Alle Artikel", style = MaterialTheme.typography.titleMedium)
+                            Text("Alles, was du brauchst, auf einen Blick", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("${data.openItems.size}", style = MaterialTheme.typography.headlineSmall)
+                    }
+                }
+            }
             if (due.isNotEmpty()) item { DueSection(ui, due) }
             item {
                 SectionTitle("Noch zu verteilen", Modifier.padding(top = 10.dp)) {

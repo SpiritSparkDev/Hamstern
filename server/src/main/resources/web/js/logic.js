@@ -22,6 +22,14 @@ const CHILDREN = {
   },
 };
 
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Wonach sich alle Artikel zusammen gruppieren und sortieren lassen. Entspricht domain/Overview.kt in der App. */
+export const GROUPINGS = { category: 'Kategorie', subcategory: 'Unterkategorie', place: 'Laden oder Liste', wisher: 'Auf Wunsch von', adder: 'Eingetragen von', none: 'Ohne Gruppen' };
+export const SORTINGS = { name: 'Name', category: 'Kategorie', newest: 'Neueste zuerst', oldest: 'Älteste zuerst' };
+export const UNDISTRIBUTED = 'inbox';
+const NO_CATEGORY = 'no-category';
+
 const time = (text) => (text ? Date.parse(text) : 0);
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 const byAge = (a, b) => time(a.created_at) - time(b.created_at) || (a.id < b.id ? -1 : 1);
@@ -292,6 +300,74 @@ export class Book {
       groups.at(-1).items.push(item);
     }
     return groups;
+  }
+
+  /** Alle Kennungen, unter denen ein Artikel in einem Filter zu finden ist. */
+  facets(item) {
+    const { occasionId, chainIds } = this.placeOf(item);
+    const places = [...chainIds, occasionId].filter((id) => this.chain(id) ?? this.list(id));
+    const categories = [];
+    for (let category = this.category(item.category_id); category; category = this.category(category.parent_id)) if (category.level < 3) categories.push(category.id);
+    return {
+      places: places.length ? places : [UNDISTRIBUTED],
+      categories: categories.length ? categories : [NO_CATEGORY],
+      persons: [...new Set([item.added_by, ...item.requesters.map((who) => who.person_id)])].filter((id) => this.person(id)),
+    };
+  }
+
+  /**
+   * Alles, was gebraucht wird, egal für welchen Laden. `filter`: { query, places, categories, persons, bought }, die drei mittleren
+   * sind Mengen von Kennungen; innerhalb einer Menge reicht ein Treffer, zusammen müssen alle passen.
+   * Antwort: { total, open, groups: [{ key, title, place, items }], bought, choices }. Nach Laden gruppiert steht ein Artikel bei jedem
+   * Laden, in dem es ihn gibt. `choices` sind je Filter die Möglichkeiten mit Anzahl: [{ id, name, count }].
+   */
+  overview({ group = 'category', sort = 'name', filter = {} } = {}) {
+    const recent = this.items.filter((item) => !item.checked || (filter.bought && this.now() - time(item.checked_at) < DAY));
+    const facets = new Map(recent.map((item) => [item, this.facets(item)]));
+    const query = normalize(filter.query ?? '');
+    const matches = (item) => (!query || normalize(`${item.name} ${item.note ?? ''}`).includes(query)) &&
+      ['places', 'categories', 'persons'].every((kind) => !filter[kind]?.size || facets.get(item)[kind].some((id) => filter[kind].has(id)));
+    const shown = this.sorted(recent.filter(matches), sort);
+    const open = shown.filter((item) => !item.checked);
+
+    const count = (kind, id) => recent.filter((item) => facets.get(item)[kind].includes(id)).length;
+    // Ausgewähltes bleibt stehen, auch wenn gerade nichts mehr darunter fällt. Sonst ließe es sich nicht abwählen.
+    const choices = (kind, all) => all.map(({ id, name }) => ({ id, name, count: count(kind, id) })).filter((choice) => choice.count || filter[kind]?.has(choice.id));
+    const places = [...this.chains, ...this.occasions, { id: UNDISTRIBUTED, name: 'Noch zu verteilen' }];
+    const persons = this.persons;
+    return {
+      total: recent.filter((item) => !item.checked).length,
+      open,
+      // Wer nur Lidl sehen will, braucht nicht noch einmal dieselben Artikel unter Rewe.
+      groups: this.grouped(open, group, filter.places?.size ? places.filter(({ id }) => filter.places.has(id)) : places, persons),
+      bought: shown.filter((item) => item.checked).sort((a, b) => time(b.checked_at) - time(a.checked_at)),
+      choices: {
+        places: choices('places', places),
+        categories: choices('categories', [...this.categories.filter((category) => category.level < 3), { id: NO_CATEGORY, name: 'Ohne Kategorie' }]),
+        persons: persons.length > 1 ? choices('persons', persons) : [],
+      },
+    };
+  }
+
+  sorted(items, sort) {
+    if (sort === 'newest') return items.toSorted((a, b) => byAge(b, a));
+    if (sort === 'oldest') return items.toSorted(byAge);
+    const position = (item) => this.category(item.category_id)?.position ?? Infinity;
+    return items.toSorted((a, b) => (sort === 'category' && (position(a) - position(b) || 0)) || byName(a, b));
+  }
+
+  grouped(items, group, places, persons) {
+    if (group === 'none') return items.length ? [{ key: 'all', title: null, items }] : [];
+    const kinds = {
+      category: [[...this.categories, { id: null, name: 'Ohne Kategorie' }], (item) => [(this.area(item.category_id) ?? this.category(item.category_id))?.id ?? null]],
+      subcategory: [[...this.categories, { id: null, name: 'Ohne Kategorie' }], (item) => [this.category(item.category_id)?.id ?? null]],
+      place: [places, (item) => this.facets(item).places],
+      wisher: [[...persons, { id: null, name: 'Für alle' }], (item) => { const ids = item.requesters.map((who) => who.person_id).filter((id) => this.person(id)); return ids.length ? ids : [null]; }],
+      adder: [[...persons, { id: null, name: 'Unbekannt' }], (item) => [this.person(item.added_by)?.id ?? null]],
+    };
+    const [all, keysOf] = kinds[group];
+    return all.map(({ id, name }) => ({ key: id ?? 'other', title: name, place: group === 'place' ? id : null, items: items.filter((item) => keysOf(item).includes(id)) }))
+      .filter((entry) => entry.items.length);
   }
 
   /**

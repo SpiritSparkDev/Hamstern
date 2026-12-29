@@ -53,6 +53,7 @@ import app.hamstern.receipt.ReceiptReader
 import app.hamstern.sync.LanSync
 import app.hamstern.sync.ServerSync
 import app.hamstern.ui.components.Ic
+import app.hamstern.ui.lists.AllItemsScreen
 import app.hamstern.ui.lists.DistributeScreen
 import app.hamstern.ui.lists.HomeScreen
 import app.hamstern.ui.lists.ItemScreen
@@ -111,6 +112,7 @@ const val MAX_SHARED = 20_000
 object Routes {
     const val SHARED_LIST = "shared-list"
     const val HOME = "home"
+    const val ALL_ITEMS = "all-items"
     const val STORES = "stores"
     const val STORE_ADMIN = "store-admin"
     const val SETTINGS = "settings"
@@ -238,6 +240,7 @@ private fun Main(ui: Ui, data: AppData) {
         ) { padding ->
             NavHost(nav, Routes.HOME, Modifier.padding(padding).consumeWindowInsets(padding)) {
                 composable(Routes.HOME) { HomeScreen(ui, data) }
+                composable(Routes.ALL_ITEMS) { AllItemsScreen(ui, data) }
                 composable(Routes.STORES) { ShopListsScreen(ui, data) }
                 composable(Routes.STORE_ADMIN) { StoresScreen(ui, data) }
                 composable(Routes.SETTINGS) { SettingsScreen(ui, data) }

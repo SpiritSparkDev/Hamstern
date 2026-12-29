@@ -2,6 +2,7 @@ package app.hamstern.data
 
 import android.content.Context
 import androidx.core.content.edit
+import app.hamstern.domain.OverviewStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -123,6 +124,18 @@ class Preferences(context: Context) {
         _snoozed.value = all
     }
 
+    private val _overviewStyle = MutableStateFlow(
+        prefs.getString(OVERVIEW, null)?.let { runCatching { json.decodeFromString<OverviewStyle>(it) }.getOrNull() } ?: OverviewStyle(),
+    )
+
+    /** Wie „Alle Artikel“ gruppiert und sortiert ist. */
+    val overviewStyle: StateFlow<OverviewStyle> = _overviewStyle
+
+    fun setOverviewStyle(style: OverviewStyle) {
+        prefs.edit { putString(OVERVIEW, json.encodeToString(style)) }
+        _overviewStyle.value = style
+    }
+
     private val _backup = MutableStateFlow(
         prefs.getString(BACKUP, null)?.let { runCatching { json.decodeFromString<BackupState>(it) }.getOrNull() } ?: BackupState(),
     )
@@ -136,6 +149,7 @@ class Preferences(context: Context) {
     private companion object {
         const val OFF = "features_off"
         const val SNOOZED = "snoozed"
+        const val OVERVIEW = "overview"
         const val BACKUP = "backup"
         const val LINKS = "links"
         const val SERVER = "server"
