@@ -19,7 +19,7 @@ BEGIN
         'person', 'household', 'household_member', 'category', 'chain', 'chain_category', 'product', 'barcode',
         'store', 'store_zone', 'shopping_list', 'item', 'item_chain', 'item_requester',
         'walk', 'walk_event', 'store_layout', 'layout_zone', 'receipt', 'price',
-        'shopping_trip', 'template', 'template_item', 'payment'
+        'shopping_trip', 'template', 'template_item', 'payment', 'meal', 'meal_item'
     ] LOOP
         SELECT string_agg(quote_ident(column_name), ', ') INTO columns FROM information_schema.columns
             WHERE table_schema = 'public' AND table_name = t AND column_name <> 'space_id';

@@ -12,6 +12,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.hamstern.domain.Fit
 import app.hamstern.domain.fit
+import app.hamstern.domain.Measure
+import app.hamstern.domain.Ingredient
+import app.hamstern.domain.IngredientState
+import app.hamstern.domain.amount
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -601,6 +605,79 @@ class RepositoryTest {
         Unit
     }
 
+    // --- Gerichte-Planer, dieselben Fälle wie in logic.test.mjs der Webseite ---
+
+    /** Setzt alles, was der Planer noch vermisst, auf die Liste. */
+    private suspend fun Repository.shop() {
+        shopFor(state { it.plan.missingFor(it.plan.meals).isNotEmpty() }.let { it.plan.missingFor(it.plan.meals) })
+        state { it.plan.missingFor(it.plan.meals).isEmpty() }
+    }
+    private fun AppData.amountOf(name: String) = items.firstOrNull { it.item.name == name }?.item?.amount
+    private suspend fun ready() = repo.state { it.inbox != null && it.products.exact("Milch") != null }
+
+    @Test fun `Gleiche Zutaten stehen einmal auf der Liste und ändern sich mit dem Plan`() = runBlocking {
+        ready()
+        val lasagne = repo.saveMeal(null, "2026-12-30", "dinner", "Lasagne", 4, listOf(Ingredient("Hackfleisch", 500.0, "g"), Ingredient("Salz")))
+        val chili = repo.saveMeal(null, "2027-01-01", "dinner", "Chili", 4, listOf(Ingredient("Hackfleisch", 400.0, "g"), Ingredient("Mais", 2.0, null)))
+        repo.state { it.plan.meals.size == 2 }
+        repo.shop()
+        val meat = repo.state { it.amountOf("Hackfleisch") == Measure(900.0, "g") && it.items.size == 3 }
+        val id = meat.items.first { it.item.name == "Hackfleisch" }.item.id
+        assertEquals("Lasagne (heute, 500 g) und Chili (Fr, 400 g)", meat.plan.describe(id, LocalDate.of(2026, 12, 30)))
+
+        repo.saveMeal(chili, "2027-01-01", "dinner", "Chili", 4, listOf(Ingredient("Hackfleisch", 600.0, "g")))
+        repo.state { it.amountOf("Hackfleisch") == Measure(1.1, "kg") && it.amountOf("Mais") == null }
+
+        val undo = repo.deleteMeal(lasagne)!!
+        repo.state { it.amountOf("Hackfleisch") == Measure(600.0, "g") && it.amountOf("Salz") == null && it.plan.meals.size == 1 }
+        repo.undoPlan(undo)
+        repo.state { it.amountOf("Hackfleisch") == Measure(1.1, "kg") && it.amountOf("Salz") != null && it.plan.needsOf(id).size == 2 }
+        Unit
+    }
+
+    @Test fun `Was vorher auf der Liste stand, bleibt ohne den Plan stehen`() = runBlocking {
+        val inbox = ready().inbox!!.id
+        repo.quickAdd(inbox, "1 l Milch")
+        repo.state { it.items.size == 1 }
+        val meal = repo.saveMeal(null, "2026-12-30", null, "Pfannkuchen", 4, listOf(Ingredient("Milch", 500.0, "ml"), Ingredient("Eier", 2.0)))
+        val wanted = repo.state { it.plan.meals.isNotEmpty() }.let { it.plan.missingFor(it.plan.meals) }
+        assertEquals(listOf("Milch", null), wanted.map { it.item?.name })
+        repo.shop()
+        repo.state { it.amountOf("Milch") == Measure(1.5, "l") && it.amountOf("Eier") == Measure(2.0) }
+        repo.deleteMeal(meal)
+        repo.state { it.amountOf("Milch") == Measure(1.0, "l") && it.amountOf("Eier") == null }
+        Unit
+    }
+
+    @Test fun `Gekauftes bleibt gekauft und Vorhandenes kommt nicht auf die Liste`() = runBlocking {
+        ready()
+        val id = repo.saveMeal(null, "2026-12-30", "dinner", "Lasagne", 4, listOf(Ingredient("Hackfleisch", 500.0, "g"), Ingredient("Salz")))
+        val (meat, salt) = repo.state { it.plan.meals.isNotEmpty() }.let { it.plan.missingFor(it.plan.meals) }
+        repo.shopFor(listOf(meat), listOf(salt))
+        val data = repo.state { it.items.size == 1 && it.plan.missingFor(it.plan.meals).isEmpty() }
+        assertEquals(listOf(IngredientState.ON_LIST, IngredientState.AT_HOME), data.plan.meals.single().items.map(data.plan::stateOf))
+        repo.setChecked(data.items.single().item.id, true)
+        repo.saveMeal(id, "2026-12-30", "dinner", "Lasagne", 4, listOf(Ingredient("Hackfleisch", 700.0, "g")))
+        val after = repo.state { it.plan.meals.single().items.size == 1 }
+        assertEquals(IngredientState.BOUGHT, after.plan.stateOf(after.plan.meals.single().items.single()))
+        assertEquals(Measure(500.0, "g"), after.amountOf("Hackfleisch"))
+    }
+
+    @Test fun `Gerichte gibt es je Namen einmal, und abgeschaltet verschwindet der Planer`() = runBlocking {
+        ready()
+        // Neben den drei Beispielen der App.
+        fun AppData.lasagne() = more.templates.filter { it.template.name.equals("Lasagne", ignoreCase = true) }
+        repo.saveDish("Lasagne", 4, listOf(Ingredient("Hackfleisch", 500.0, "g"), Ingredient("Hackfleisch", 250.0, "g")))
+        assertEquals(750.0, repo.state { it.lasagne().isNotEmpty() }.lasagne().single().items.single().quantity)
+        repo.saveDish("lasagne", 2, listOf(Ingredient("Hackfleisch", 300.0, "g")))
+        assertEquals(300.0, repo.state { it.lasagne().single().template.servings == 2 }.lasagne().single().items.single().quantity)
+        repo.saveMeal(null, "2026-12-30", null, "Lasagne", 2, emptyList())
+        repo.state { it.plan.meals.size == 1 }
+        repo.preferences.setFeatures(listOf(Feature.MEALS), false)
+        repo.state { it.plan.meals.isEmpty() }
+        Unit
+    }
+
     /** Mindestens eine Zeile in jeder Tabelle, auch Gelöschtes. */
     private suspend fun fillEverything() {
         val list = newList(chain = "Lidl")
@@ -626,6 +703,8 @@ class RepositoryTest {
         val zones = repo.state { it.layout(store).walkCount == 1 }.layout(store).zones
         repo.saveReceipt(ReceiptSource.PDF, Catalog.chainId("Lidl"), store, java.time.Instant.parse("2026-12-22T13:35:12.345Z"), 159, listOf(PriceEntry("Milch", 159, 1.5, "l", milk, "VOLLMILCH")))
         repo.saveTemplate(null, "Waffeln", 2, listOf(ParsedEntry("mehl", 250.0, "g"), ParsedEntry("Eier", 3.0, null)))
+        repo.saveMeal(null, "2026-12-24", "dinner", "Raclette", 4, listOf(Ingredient("Käse", 800.0, "g"), Ingredient("Salz", atHome = true)))
+        repo.shop()
         repo.pay(Debt(data.persons[0].id, data.persons[1].id, 250))
         repo.addStopover(store, "Flaschenautomat", null, zones.reversed())
     }
@@ -635,6 +714,6 @@ class RepositoryTest {
     private fun Tables.sets() = listOf(
         person, household, householdMember, category, chain, chainCategory, product, barcode, store, storeZone,
         shoppingList, item, itemChain, itemRequester, walk, walkEvent, storeLayout, layoutZone, receipt, price,
-        shoppingTrip, template, templateItem, payment,
+        shoppingTrip, template, templateItem, payment, meal, mealItem,
     ).map { it.toSet() }
 }

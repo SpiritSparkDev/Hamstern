@@ -381,6 +381,47 @@ data class TemplateWithItems(
     val items get() = rows.sortedBy { it.position }
 }
 
+/** Eine geplante Mahlzeit. Ein Tag hat beliebig viele. */
+@Serializable
+@Entity(tableName = "meal")
+data class Meal(
+    @PrimaryKey val id: String,
+    /** "2026-12-30", in der Zeitzone des Geräts. */
+    val day: String,
+    /** Kennung aus [app.hamstern.domain.Slot] oder leer. */
+    val slot: String? = null,
+    val name: String,
+    /** Für so viele Personen gelten die Mengen. */
+    val servings: Int,
+    @SerialName("created_by") @ColumnInfo("created_by") val createdBy: String?,
+    @SerialName("created_at") @ColumnInfo("created_at") val createdAt: Timestamp,
+    @SerialName("updated_at") @ColumnInfo("updated_at") val updatedAt: Timestamp,
+    @SerialName("deleted_at") @ColumnInfo("deleted_at") val deletedAt: Timestamp? = null,
+)
+
+@Serializable
+@Entity(tableName = "meal_item", primaryKeys = ["meal_id", "position"], indices = [Index("item_id")])
+data class MealItem(
+    @SerialName("meal_id") @ColumnInfo("meal_id") val mealId: String,
+    val position: Int,
+    val name: String,
+    val quantity: Double? = null,
+    val unit: String? = null,
+    /** Artikel auf der Einkaufsliste. Brauchen mehrere Mahlzeiten dasselbe, zeigen sie auf denselben. */
+    @SerialName("item_id") @ColumnInfo("item_id") val itemId: String? = null,
+    /** Der Artikel steht nur wegen des Planers auf der Liste und darf mit der letzten Mahlzeit verschwinden. */
+    @SerialName("item_created") @ColumnInfo("item_created") val itemCreated: Boolean = false,
+    /** Ist schon da und muss nicht gekauft werden. */
+    @SerialName("at_home") @ColumnInfo("at_home") val atHome: Boolean = false,
+)
+
+data class MealWithItems(
+    @Embedded val meal: Meal,
+    @Relation(parentColumn = "id", entityColumn = "meal_id") val rows: List<MealItem>,
+) {
+    val items get() = rows.sortedBy { it.position }
+}
+
 /** Jemand hat Schulden aus der Abrechnung beglichen. */
 @Serializable
 @Entity(tableName = "payment")

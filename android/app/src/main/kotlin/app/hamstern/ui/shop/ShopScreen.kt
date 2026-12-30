@@ -58,6 +58,7 @@ import app.hamstern.ui.components.categoryIcon
 import app.hamstern.ui.components.tintFor
 import app.hamstern.ui.lists.MoveSheet
 import app.hamstern.ui.lists.NotFoundSheet
+import app.hamstern.ui.meals.NeedsSheet
 import app.hamstern.ui.receipt.leaveShopping
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +72,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
     }
     var moving by rememberSaveable { mutableStateOf<String?>(null) }
     var missing by remember { mutableStateOf<Placement?>(null) }
+    var needing by rememberSaveable { mutableStateOf<String?>(null) }
     var filtering by rememberSaveable { mutableStateOf(false) }
 
     val chain = data.chain(session.chainId)
@@ -142,7 +144,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
                         val fit = fitOf[row.item.id]
                         ItemRow(
                             row, data, { ui.run { setChecked(row.item.id, it) } }, {}, Modifier.animateItem(),
-                            shopping = true, currentChainId = chain?.id, currentStoreId = store?.id, onMove = { moving = row.item.id }, listName = listNames[row.item.listId],
+                            shopping = true, currentChainId = chain?.id, currentStoreId = store?.id, onMove = { moving = row.item.id }, onNeeds = { needing = row.item.id }, listName = listNames[row.item.listId],
                             mark = if (fit?.fromOtherShop == true) data.chains.firstOrNull { it.id in row.chainIds }?.let { Color(it.chain.color) } else null,
                             hint = when (fit) {
                                 Fit.ALSO_HERE -> "gab es hier auch schon"
@@ -203,6 +205,7 @@ fun ShopScreen(ui: Ui, data: AppData) {
         }
         MoveSheet(ui, data, id, notFound.takeIf { Feature.NOT_FOUND in data }) { moving = null }
     }
+    needing?.let { id -> data.items.firstOrNull { it.item.id == id } }?.let { NeedsSheet(ui, data, it) { needing = null } }
     missing?.let { NotFoundSheet(ui, data, it, chain?.id) { missing = null } }
     if (filtering) {
         ModalBottomSheet({ filtering = false }) {

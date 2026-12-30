@@ -123,6 +123,26 @@ class SyncTest {
     }
 
     @Test
+    fun `planned meals keep their order and survive older apps`() = withApp { client ->
+        val account = client.newAccount()
+        val meal = id()
+        val item = id()
+        fun entry(position: Int, name: String, itemId: String?) =
+            row("meal_id" to meal, "position" to position, "name" to name, "quantity" to 500, "unit" to "g", "item_id" to itemId, "item_created" to true, "at_home" to false)
+        phone.tables["item"] = listOf(phone.item(item, phone.inbox, "Hackfleisch"))
+        val planned = row("id" to meal, "day" to "2026-12-31", "slot" to "dinner", "name" to "Lasagne", "servings" to 4, "created_by" to phone.person, "created_at" to TestPhone.OLD, "updated_at" to TestPhone.OLD, "deleted_at" to null)
+        // Der zweite Artikel ist dem Server unbekannt: Die Zutat bleibt, der Verweis fällt weg.
+        client.sync(account, phone.export(phone.tables + mapOf("meal" to listOf(planned), "meal_item" to listOf(entry(1, "Käse", id()), entry(0, "Hackfleisch", item))))).tables()
+
+        // Eine ältere App kennt die Tabellen nicht und schickt sie gar nicht erst.
+        val tables = client.sync(account, phone.export()).tables()
+        assertEquals("2026-12-31", tables.rows("meal").single().text("day"))
+        val entries = tables.rows("meal_item").sortedBy { it.text("position") }
+        assertEquals(listOf("Hackfleisch", "Käse"), entries.map { it.text("name") })
+        assertEquals(listOf(item, null), entries.map { it.text("item_id") })
+    }
+
+    @Test
     fun `accounts do not see each other even with the same ids`() = withApp { client ->
         val anna = client.newAccount()
         val ben = client.newAccount()

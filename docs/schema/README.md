@@ -8,6 +8,7 @@ hat zusätzlich überall `space_id`, dazu `owner_user_id` und `shared_once` an L
 | [`V2__listen_und_laeden.sql`](../../server/src/main/resources/db/migration/V2__listen_und_laeden.sql) | PostgreSQL-Schema, eine Flyway-Migration des Servers |
 | [`V4__gemeinsamer_haushalt.sql`](../../server/src/main/resources/db/migration/V4__gemeinsamer_haushalt.sql) | Einladungen und Eigentümer privater Listen, nur auf dem Server |
 | [`V5__icon_und_farbe.sql`](../../server/src/main/resources/db/migration/V5__icon_und_farbe.sql) | Icon und Farbe an Artikel und Produkt |
+| [`V6__gerichte_planer.sql`](../../server/src/main/resources/db/migration/V6__gerichte_planer.sql) | Geplante Mahlzeiten und ihre Zutaten |
 | `import.sql` | Spielt einen JSON-Export der App in eine leere Datenbank ein, nur für die Prüfung |
 | `check.sh` | Prüft Schema und Export gegen ein echtes PostgreSQL, läuft auch in der CI |
 
@@ -47,7 +48,7 @@ Deshalb gehört auf dem Server jede Zeile zu einem `space`, und `space_id` steck
 - **Konflikte:** Pro Zeile gewinnt das jüngste `updated_at`. Startdaten tragen ein festes altes Datum, jede echte
   Änderung schlägt sie also.
 - **Löschen** setzt nur `deleted_at`, damit andere Geräte es mitbekommen.
-- **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`, `template_item`)
+- **Untertabellen** ohne `updated_at` (`item_chain`, `item_requester`, `chain_category`, `walk_event`, `layout_zone`, `template_item`, `meal_item`)
   gehören zu ihrer Elternzeile und werden mit ihr zusammen ersetzt. `household_member` wird nur ergänzt.
 - **Lose Verweise** (SQLite erzwingt sie nicht) leert der Server, oder er lässt die Zeile weg, wenn sie ohne das Ziel
   keinen Sinn ergibt.
@@ -81,6 +82,9 @@ Deshalb gehört auf dem Server jede Zeile zu einem `space`, und `space_id` steck
   `item_chain`.
 - **`shopping_trip`** hält fest, wer gerade wo einkauft. Offene Einträge, die älter als vier Stunden sind, gelten als vergessen.
 - **`template` und `template_item`** sind Vorlagen und Rezepte. Die drei Beispiele haben wie der Startkatalog feste IDs.
+- **`meal` und `meal_item`** sind geplante Mahlzeiten je Tag. Gespeicherte Gerichte zum Wiederverwenden sind Vorlagen.
+  `meal_item.item_id` zeigt auf den Artikel der Einkaufsliste, mehrere Zutaten dürfen auf denselben zeigen. Daraus ergibt
+  sich, wofür er gebraucht wird. Der Verweis steht an der Zutat, damit eine ältere App ihn beim Ändern des Artikels nicht löscht.
 - **`payment` statt eines Kontostands.** Wer wem etwas schuldet, folgt aus `receipt` (`person_id` hat bezahlt, `other_cents`
   zählt für alle), `price`, `item_requester.share` und `payment`. Von Hand eingetragene Preise nach einem Einkauf bilden
   einen `receipt` mit `source = 'manual'`. Vor `household_member.joined_at` zahlt niemand mit.

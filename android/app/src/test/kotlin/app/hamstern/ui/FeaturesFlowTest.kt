@@ -182,6 +182,65 @@ class FeaturesFlowTest {
         waitFor("Bananen")
     }
 
+    @Test fun `Gerichte planen, einkaufen und im Laden die Menge anpassen`() {
+        start(byHand = false)
+        waitFor("Gerichte-Planer")
+        scrollTo("Gerichte-Planer")
+        tap("Gerichte-Planer")
+        waitFor("Heute, ")
+        fun plan(name: String, ingredients: String, day: Int) {
+            rule.onAllNodes(hasContentDescription("Mahlzeit am", substring = true))[day].performClick()
+            waitFor("Was gibt es?")
+            type("Was gibt es?", name)
+            tap("Abendessen")
+            type("500 g Hackfleisch", ingredients)
+            rule.onNodeWithContentDescription("Zutat hinzufügen").performScrollTo().performClick()
+        }
+        plan("Lasagne", "500 g Hackfleisch, 2 Zwiebeln, Salz", 0)
+        rule.onNodeWithText("Als Gericht speichern, um es wieder zu planen").performScrollTo().performClick()
+        shot("77-mahlzeit")
+        rule.onNodeWithContentDescription("Personen erhöhen").performScrollTo().performClick()
+        rule.waitUntilAtLeastOneExists(hasText("625 g"), 10_000)
+        rule.onNodeWithContentDescription("Personen verringern").performClick()
+        tap("Speichern")
+        waitFor("3 von 3 Zutaten noch nicht")
+        plan("Chili", "1 kg Hackfleisch, 3 Zwiebeln", 1)
+        tap("Speichern")
+        waitFor("2 von 2 Zutaten noch nicht")
+        shot("77-planer")
+
+        // Das gespeicherte Gericht füllt die Zutaten aus.
+        rule.onAllNodes(hasContentDescription("Mahlzeit am", substring = true))[2].performClick()
+        waitFor("Gespeicherte Gerichte")
+        tap("Lasagne")
+        waitFor("Hackfleisch")
+        tapIcon("Zurück")
+
+        tap("3 Zutaten einkaufen")
+        waitFor("Zutaten einkaufen")
+        waitFor("1,5 kg")
+        tap("Salz")
+        shot("77-zutaten-einkaufen")
+        tap("2 Zutaten eintragen")
+        gone("Nimm den Haken weg")
+        waitFor("alles auf der Einkaufsliste")
+        shot("77-planer-fertig")
+        tapIcon("Zurück")
+
+        tap("Einkaufen")
+        tap("Lidl")
+        tap("Los, 2 Artikel")
+        waitFor("Lasagne (heute, 500 g) und Chili (morgen, 1 kg)")
+        shot("77-im-laden")
+        rule.onAllNodesWithText("Für Lasagne (heute, 500 g) und Chili (morgen, 1 kg)").onFirst().performClick()
+        waitFor("Hackfleisch gebraucht für")
+        tapIcon("Mehr")
+        rule.waitUntilAtLeastOneExists(hasText("2 kg"), 10_000)
+        shot("77-menge-anpassen")
+        tap("Fertig")
+        gone("gebraucht für")
+    }
+
     @Test fun `eintippen, Vorlage, ausverkauft`() {
         start()
         type("Was brauchst du?", "2 l Milch, 6 Eier und 1 Brot")

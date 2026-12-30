@@ -41,9 +41,10 @@ export function stepper(item, onStep) {
 let entryCount = 0;
 /**
  * Eingabefeld. onSubmit bekommt den ganzen Text, auch "2 l Milch, 6 Eier". Wird etwas Neues mit Kategorie, Icon und Farbe
- * angelegt, bekommt es nur diesen Eintrag und als zweites das Aussehen.
+ * angelegt, bekommt es nur diesen Eintrag und als zweites das Aussehen. Mit `inDialog` steht das Feld in einem Fenster:
+ * Dort öffnet sich kein zweites, und Neues wird einfach mit seinem Namen übernommen.
  */
-export function entryBox(book, label, onSubmit) {
+export function entryBox(book, label, onSubmit, inDialog = false) {
   const listId = `suggestions-${++entryCount}`;
   const list = h('ul', { class: 'suggestions', id: listId, role: 'listbox', hidden: true });
   const input = h('input', {
@@ -103,7 +104,7 @@ export function entryBox(book, label, onSubmit) {
 
   input.addEventListener('input', () => {
     const name = capitalize(parseEntry(lastEntry(input.value)).name).slice(0, 120);
-    const isNew = name.length > 1 && !book.products.exact(name);
+    const isNew = !inDialog && name.length > 1 && !book.products.exact(name);
     show([...book.products.search(name), ...(isNew ? [{ isNew, name }] : [])]);
   });
   input.addEventListener('blur', () => show([]));
@@ -115,7 +116,7 @@ export function entryBox(book, label, onSubmit) {
   });
   return h('form', {
     class: 'entry', novalidate: true,
-    onsubmit: (event) => { event.preventDefault(); if (active >= 0) take(hits[active]); else submit(); },
+    onsubmit: (event) => { event.preventDefault(); event.stopPropagation(); if (active >= 0) take(hits[active]); else submit(); },
   }, input, h('button', { type: 'submit', class: 'round', 'aria-label': 'Eintragen' }, icon('plus')), list);
 }
 
@@ -175,7 +176,7 @@ function newItemDialog(book, name, onSave) {
 }
 
 /** Alle Angaben zu einem Artikel. */
-export function itemDialog(book, item, onSave, onDelete) {
+export function itemDialog(book, item, onSave, onDelete, needs) {
   let target = book.placeOf(item);
   const name = h('input', { value: item.name, maxlength: '120', required: true, autocomplete: 'off' });
   const quantity = h('input', { value: item.quantity == null ? '' : formatNumber(item.quantity), inputmode: 'decimal', autocomplete: 'off' });
@@ -214,6 +215,7 @@ export function itemDialog(book, item, onSave, onDelete) {
   openDialog('Artikel bearbeiten', h('div', { class: 'fields' },
     h('label', { class: 'wide' }, 'Name', name),
     h('div', { class: 'quantity' }, h('label', {}, 'Menge', quantity), step(-1, 'Weniger', 'minus'), step(1, 'Mehr', 'plus')), h('label', {}, 'Einheit', unit),
+    needs,
     look.element,
     h('fieldset', { class: 'wide' }, h('legend', {}, 'Wohin'), picker, onlyRow),
     h('label', { class: 'wide' }, 'Notiz', note),

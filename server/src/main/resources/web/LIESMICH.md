@@ -7,6 +7,7 @@ Diese Dateien gelten sofort: ändern, speichern, im Browser neu laden. Kein Neub
 | `index.html` | Gerüst der Seite |
 | `css/hamstern.css` | Aussehen, Farben stehen ganz oben |
 | `js/logic.js` | Regeln: eintragen, verteilen, abhaken, ändern |
+| `js/meals.js`, `js/planner.js` | Gerichte-Planer: Regeln und Oberfläche |
 | `js/text.js` | Versteht Eingaben wie „2 l Milch“, sucht Produkte |
 | `js/app.js`, `js/parts.js`, `js/dom.js` | Oberfläche: Übersicht, alle Artikel, Listen, Seitenleiste, Fenster |
 | `js/looks.js` | Icons und Farben zur Auswahl für einen Artikel |

@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
-    version = 7,
+    version = 8,
     entities = [
         Person::class, Household::class, HouseholdMember::class,
         Category::class, Chain::class, ChainCategory::class, Product::class, Barcode::class,
@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
         Store::class, StoreZone::class, Walk::class, WalkEvent::class,
         StoreLayout::class, LayoutZone::class, Receipt::class, Price::class,
         ShoppingTrip::class, Template::class, TemplateItem::class, Payment::class,
+        Meal::class, MealItem::class,
     ],
 )
 @TypeConverters(Converters::class)
@@ -33,7 +34,22 @@ abstract class HamsternDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): HamsternDb =
-            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
+            Room.databaseBuilder(context, HamsternDb::class.java, "hamstern.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
+
+        /** Gerichte-Planer. */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE meal (id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, slot TEXT, name TEXT NOT NULL, servings INTEGER NOT NULL, " +
+                        "created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE TABLE meal_item (meal_id TEXT NOT NULL, position INTEGER NOT NULL, name TEXT NOT NULL, quantity REAL, unit TEXT, item_id TEXT, " +
+                        "item_created INTEGER NOT NULL, at_home INTEGER NOT NULL, PRIMARY KEY(meal_id, position))",
+                )
+                db.execSQL("CREATE INDEX index_meal_item_item_id ON meal_item (item_id)")
+            }
+        }
 
         /** Icon und Farbe für eigene Artikel. */
         private val MIGRATION_6_7 = object : Migration(6, 7) {
@@ -141,6 +157,12 @@ interface HamsternDao {
     @Transaction
     @Query("SELECT * FROM template WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE") fun templates(): Flow<List<TemplateWithItems>>
     @Query("SELECT * FROM template WHERE id = :id") suspend fun template(id: String): Template?
+    @Transaction
+    @Query("SELECT * FROM meal WHERE deleted_at IS NULL ORDER BY created_at, id") fun meals(): Flow<List<MealWithItems>>
+    @Transaction
+    @Query("SELECT * FROM meal WHERE id = :id") suspend fun meal(id: String): MealWithItems?
+    @Query("SELECT i.* FROM meal_item i JOIN meal m ON m.id = i.meal_id WHERE i.item_id = :itemId AND i.at_home = 0 AND m.deleted_at IS NULL ORDER BY m.day, i.meal_id, i.position")
+    suspend fun needsOf(itemId: String): List<MealItem>
     @Query("SELECT * FROM payment WHERE deleted_at IS NULL ORDER BY paid_at DESC") fun payments(): Flow<List<Payment>>
     @Query("SELECT * FROM household_member") fun members(): Flow<List<HouseholdMember>>
     @Query("SELECT * FROM payment WHERE id = :id") suspend fun payment(id: String): Payment?
@@ -192,6 +214,9 @@ interface HamsternDao {
     @Upsert suspend fun put(row: ShoppingTrip)
     @Upsert suspend fun put(row: Template)
     @Upsert suspend fun put(row: Payment)
+    @Upsert suspend fun put(row: Meal)
+    @Insert suspend fun insertMealItems(rows: List<MealItem>)
+    @Query("DELETE FROM meal_item WHERE meal_id = :mealId") suspend fun clearMealItems(mealId: String)
     @Insert suspend fun insertTemplateItems(rows: List<TemplateItem>)
     @Query("DELETE FROM template_item WHERE template_id = :templateId") suspend fun clearTemplateItems(templateId: String)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun seedTemplate(row: Template): Long
@@ -241,6 +266,8 @@ interface TransferDao {
     @Query("SELECT * FROM template") suspend fun templates(): List<Template>
     @Query("SELECT * FROM template_item") suspend fun templateItems(): List<TemplateItem>
     @Query("SELECT * FROM payment") suspend fun payments(): List<Payment>
+    @Query("SELECT * FROM meal") suspend fun meals(): List<Meal>
+    @Query("SELECT * FROM meal_item") suspend fun mealItems(): List<MealItem>
     @Upsert suspend fun putPersons(rows: List<Person>)
     @Upsert suspend fun putHouseholds(rows: List<Household>)
     @Upsert suspend fun putHouseholdMembers(rows: List<HouseholdMember>)
@@ -260,6 +287,8 @@ interface TransferDao {
     @Upsert suspend fun putTrips(rows: List<ShoppingTrip>)
     @Upsert suspend fun putTemplates(rows: List<Template>)
     @Upsert suspend fun putTemplateItems(rows: List<TemplateItem>)
+    @Upsert suspend fun putMeals(rows: List<Meal>)
+    @Upsert suspend fun putMealItems(rows: List<MealItem>)
     @Upsert suspend fun putPayments(rows: List<Payment>)
     @Upsert suspend fun putReceipts(rows: List<Receipt>)
     @Upsert suspend fun putPrices(rows: List<Price>)

@@ -5,11 +5,19 @@ import { ProductIndex, capitalize, joinNames, normalize, otherNames, parseEntry 
 const SHOP_COLORS = ['#7A4FBF', '#D9622B', '#1F8A8A', '#B83280', '#5B6B2F', '#3D5A80'];
 const HALF_DAY = 12 * 60 * 60 * 1000;
 
-/** Tabellen, die die Webseite braucht. Alles andere (Kassenzettel, Laufwege, Vorlagen …) lässt sie in Ruhe. */
-const TABLES = ['person', 'household', 'category', 'chain', 'product', 'shopping_list', 'item'];
+/** Tabellen, die die Webseite braucht. Alles andere (Kassenzettel, Laufwege, Zahlungen …) lässt sie in Ruhe. */
+const TABLES = ['person', 'household', 'category', 'chain', 'product', 'shopping_list', 'item', 'template', 'meal'];
+
+/** Zutaten: Die Reihenfolge im Feld ist die Spalte position. */
+const ingredients = (table, key) => ({
+  table, key, sort: (a, b) => a.position - b.position, pack: (id, entry, position) => ({ [key]: id, position, ...entry }),
+  unpack: ({ [key]: id, position, ...entry }) => entry,
+});
 
 /** Untertabellen hängen als Feld an ihrer Zeile und werden mit ihr zusammen übertragen. */
 const CHILDREN = {
+  template: { items: ingredients('template_item', 'template_id') },
+  meal: { items: ingredients('meal_item', 'meal_id') },
   item: {
     chain_ids: { table: 'item_chain', pack: (id, chain) => ({ item_id: id, chain_id: chain }), key: 'item_id', unpack: (row) => row.chain_id },
     requesters: {
@@ -62,7 +70,8 @@ export class Book {
       const fields = Object.entries(CHILDREN[table] ?? {});
       const rows = new Map((tables[table] ?? []).map((row) => [row.id, { ...row, ...Object.fromEntries(fields.map(([field]) => [field, []])) }]));
       for (const [field, child] of fields) {
-        for (const row of tables[child.table] ?? []) rows.get(row[child.key])?.[field].push(child.unpack(row));
+        const all = tables[child.table] ?? [];
+        for (const row of child.sort ? all.toSorted(child.sort) : all) rows.get(row[child.key])?.[field].push(child.unpack(row));
       }
       this.rows[table] = rows;
     }
@@ -81,7 +90,7 @@ export class Book {
       const plain = { ...row };
       for (const [field, child] of Object.entries(CHILDREN[table] ?? {})) {
         delete plain[field];
-        for (const value of row[field]) push(child.table, child.pack(row.id, value));
+        row[field].forEach((value, position) => push(child.table, child.pack(row.id, value, position)));
       }
       push(table, plain);
     }

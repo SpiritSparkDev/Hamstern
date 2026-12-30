@@ -30,6 +30,8 @@ Mindestens Android 8.0.
 - Geteilten Text übernehmen, etwa eine diktierte Liste von einem KI-Assistenten, mit Vorschau (`domain/SharedList.kt`)
 - Link zu einem Online-Shop am Artikel, auch über das Teilen-Menü des Shops; Seiten werden nie abgerufen
 - Vorlagen und Rezepte, umgerechnet auf die Personenzahl
+- Gerichte-Planer: beliebig viele Mahlzeiten je Tag mit Zutaten. Gleiche Zutaten stehen einmal auf der Einkaufsliste, mit
+  der Summe und dem Hinweis, wofür sie gebraucht werden. Antippen im Laden zeigt die Mengen je Mahlzeit und ändert sie
 - Schlägt vor, was nach dem eigenen Rhythmus wieder fällig ist
 - „Gab's nicht“ schiebt einen Artikel beim Einkaufen zum nächsten Laden
 - Vergleicht die letzten Preise der Läden, auch pro Kilo oder Liter

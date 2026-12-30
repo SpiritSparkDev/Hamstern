@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { Book, place } from '../../main/resources/web/js/logic.js';
 import { COLORS, ICONS } from '../../main/resources/web/js/looks.js';
+import { addAmount, deleteMeal, describeNeeds, dishes, missingFor, needsOf, plannedMeals, saveDish, saveMeal, scaleQuantity, shopFor, stateOf, subtractAmount, totalText } from '../../main/resources/web/js/meals.js';
 import { formatQuantity, lastEntry, parseEntry, parseQuantity, splitEntries, stepQuantity } from '../../main/resources/web/js/text.js';
 
 const read = (file) => JSON.parse(readFileSync(new URL(`../../main/resources/web/${file}`, import.meta.url)));
@@ -406,4 +407,128 @@ test('shows everything that is needed, grouped, sorted and filtered', () => {
   named('Milch').forEach((item) => book.setChecked(item.id, true));
   assert.deepEqual(book.overview({ filter }).groups, []);
   assert.equal(book.overview({ filter }).choices.places.find((choice) => choice.id === rewe).count, 0);
+});
+
+// --- Gerichte-Planer ------------------------------------------------------------------------------
+
+const eat = (text, more = {}) => ({ ...parseEntry(text), at_home: false, ...more });
+const plan = (day, name, items, id = null) => saveMeal(book, id, { day, slot: 'dinner', name, servings: 4, items: items.map((item) => (typeof item === 'string' ? eat(item) : item)) });
+const shop = () => shopFor(book, missingFor(book, plannedMeals(book)));
+const amount = (name) => { const [item] = named(name); return item && [item.quantity, item.unit]; };
+const meal = (name) => plannedMeals(book).find((row) => row.name === name);
+
+test('amounts of the same kind add up, others stay apart', () => {
+  assert.deepEqual(addAmount({ quantity: 500, unit: 'g' }, { quantity: 1, unit: 'kg' }), { quantity: 1.5, unit: 'kg' });
+  assert.deepEqual(addAmount({ quantity: 2, unit: null }, { quantity: 1, unit: 'Stück' }), { quantity: 3, unit: 'Stück' });
+  assert.deepEqual(addAmount({ quantity: 500, unit: 'g' }, { quantity: 2, unit: null }), { quantity: 500, unit: 'g' });
+  assert.deepEqual(subtractAmount({ quantity: 1.5, unit: 'l' }, { quantity: 700, unit: 'ml' }), { quantity: 800, unit: 'ml' });
+  assert.deepEqual(subtractAmount({ quantity: 200, unit: 'g' }, { quantity: 500, unit: 'g' }), { quantity: null, unit: null });
+  assert.equal(totalText([{ quantity: 500, unit: 'g' }, { quantity: 2, unit: null }, { quantity: 300, unit: 'g' }, { quantity: null, unit: null }]), '800 g + 2×');
+});
+
+test('meals of one day are unlimited and sorted by time of day', () => {
+  const add = (day, slot, name) => saveMeal(book, null, { day, slot, name, servings: 2, items: [] });
+  add('2026-12-31', 'dinner', 'Raclette');
+  add('2026-12-31', null, 'Irgendwann');
+  add('2026-12-31', 'breakfast', 'Müsli');
+  add('2026-12-31', 'dinner', 'Bowle');
+  add('2026-12-30', 'snack', 'Kuchen');
+  assert.deepEqual(plannedMeals(book).map((row) => row.name), ['Kuchen', 'Müsli', 'Raclette', 'Bowle', 'Irgendwann']);
+});
+
+test('shared ingredients become one item that knows what it is for', () => {
+  book.useAssortment(assortment);
+  plan('2026-12-30', 'Lasagne', ['500 g Hackfleisch', '2 Zwiebeln', 'Salz']);
+  plan('2027-01-01', 'Chili', ['1 kg Hackfleisch', '3 Zwiebeln']);
+  assert.deepEqual(missingFor(book, plannedMeals(book)).map((want) => [want.name, want.uses.length]), [['Hackfleisch', 2], ['Zwiebeln', 2], ['Salz', 1]]);
+  shop();
+  assert.deepEqual(amount('Hackfleisch'), [1.5, 'kg']);
+  assert.deepEqual(amount('Zwiebeln'), [5, null]);
+  assert.ok(named('Hackfleisch')[0].chain_ids.includes(chain('Rewe')));
+  assert.equal(describeNeeds(needsOf(book, named('Hackfleisch')[0].id), '2026-12-30'), 'Lasagne (heute, 500 g) und Chili (Fr, 1 kg)');
+  assert.equal(describeNeeds(needsOf(book, named('Salz')[0].id), '2026-12-29'), 'Lasagne (morgen)');
+  assert.deepEqual(missingFor(book, plannedMeals(book)), []);
+});
+
+test('changing or deleting a meal changes the shopping list with it', () => {
+  plan('2026-12-30', 'Lasagne', ['500 g Hackfleisch', 'Salz']);
+  plan('2027-01-01', 'Chili', ['400 g Hackfleisch', '2 Dosen Mais']);
+  shop();
+  plan('2027-01-01', 'Chili', ['600 g Hackfleisch'], meal('Chili').id);
+  assert.deepEqual(amount('Hackfleisch'), [1.1, 'kg']);
+  assert.equal(amount('Mais'), undefined);
+  const { undo } = book.change(() => deleteMeal(book, meal('Lasagne').id));
+  assert.deepEqual(amount('Hackfleisch'), [600, 'g']);
+  assert.equal(amount('Salz'), undefined);
+  undo();
+  assert.deepEqual(amount('Hackfleisch'), [1.1, 'kg']);
+  assert.deepEqual(amount('Salz'), [null, null]);
+  assert.equal(needsOf(book, named('Hackfleisch')[0].id).length, 2);
+});
+
+test('what was on the list before the plan stays there', () => {
+  book.quickAdd(book.inbox.id, '1 l Milch');
+  book.quickAdd(book.inbox.id, 'Mehl');
+  plan('2026-12-30', 'Pfannkuchen', ['500 ml Milch', '500 g Mehl', '2 Eier']);
+  assert.deepEqual(missingFor(book, plannedMeals(book)).map((want) => want.item?.name ?? null), ['Milch', 'Mehl', null]);
+  shop();
+  assert.deepEqual(amount('Milch'), [1.5, 'l']);
+  deleteMeal(book, meal('Pfannkuchen').id);
+  assert.deepEqual([amount('Milch'), amount('Mehl'), amount('Eier')], [[1, 'l'], [null, null], undefined]);
+});
+
+test('units that do not match keep both needs visible', () => {
+  plan('2026-12-30', 'Suppe', ['500 g Möhren']);
+  plan('2026-12-31', 'Salat', ['2 Möhren']);
+  shop();
+  assert.deepEqual(amount('Möhren'), [500, 'g']);
+  deleteMeal(book, meal('Suppe').id);
+  assert.deepEqual(amount('Möhren'), [2, null]);
+});
+
+test('at home, bought and missing', () => {
+  plan('2026-12-30', 'Lasagne', ['500 g Hackfleisch', 'Salz', 'Käse']);
+  const [meat, salt, cheese] = missingFor(book, plannedMeals(book));
+  shopFor(book, [meat, cheese], [salt]);
+  const states = () => meal('Lasagne').items.map((entry) => stateOf(book, entry));
+  assert.deepEqual(states(), ['list', 'home', 'list']);
+  book.setChecked(named('Hackfleisch')[0].id, true);
+  book.deleteItem(named('Käse')[0].id);
+  assert.deepEqual(states(), ['bought', 'home', 'missing']);
+  // Gekauftes bleibt gekauft, auch wenn sich die Mahlzeit ändert.
+  plan('2026-12-30', 'Lasagne', [eat('700 g Hackfleisch'), eat('Käse', { at_home: true })], meal('Lasagne').id);
+  assert.deepEqual(states(), ['bought', 'home']);
+  assert.deepEqual(amount('Hackfleisch'), [500, 'g']);
+});
+
+test('an occasion list stays apart from the plan', () => {
+  const party = book.newList('Party');
+  book.quickAdd(party.id, '3 Käse');
+  plan('2026-12-30', 'Auflauf', ['1 Käse']);
+  shop();
+  assert.deepEqual(named('Käse').map((item) => item.quantity).sort(), [1, 3]);
+});
+
+test('dishes are saved once per name and scaled to the number of people', () => {
+  saveDish(book, { name: 'Lasagne', servings: 4, items: [eat('500 g Hackfleisch'), eat('250 g Hackfleisch'), eat('3 Eier')] });
+  saveDish(book, { name: 'lasagne', servings: 2, items: [eat('300 g Hackfleisch')] });
+  assert.equal(dishes(book).length, 1);
+  assert.deepEqual(dishes(book)[0].items, [{ name: 'Hackfleisch', quantity: 300, unit: 'g' }]);
+  assert.deepEqual([scaleQuantity(500, 'g', 4, 6), scaleQuantity(3, null, 4, 2), scaleQuantity(1, 'l', 4, 1), scaleQuantity(null, null, 4, 1)], [750, 2, 0.25, null]);
+});
+
+test('meals and dishes survive the way to the server and back in order', () => {
+  plan('2026-12-30', 'Lasagne', ['Salz', '500 g Hackfleisch', 'Käse']);
+  saveDish(book, { name: 'Lasagne', servings: 4, items: meal('Lasagne').items });
+  shop();
+  const sent = JSON.parse(JSON.stringify(book.export()));
+  assert.deepEqual(sent.tables.meal_item.map((row) => row.position), [0, 1, 2]);
+  assert.ok(sent.tables.meal_item.every((row) => row.meal_id && row.item_id && row.item_created === true && row.at_home === false));
+  sent.tables.meal_item.reverse();
+  sent.tables.template_item.reverse();
+  const other = new Book(() => clock);
+  other.load({ me_id: null, tables: sent.tables });
+  assert.deepEqual(plannedMeals(other)[0].items.map((entry) => entry.name), ['Salz', 'Hackfleisch', 'Käse']);
+  assert.deepEqual(dishes(other)[0].items.map((entry) => entry.name), ['Salz', 'Hackfleisch', 'Käse']);
+  assert.equal(needsOf(other, other.items.find((item) => item.name === 'Salz').id).length, 1);
 });

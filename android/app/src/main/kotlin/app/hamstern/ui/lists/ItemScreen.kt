@@ -62,6 +62,7 @@ import app.hamstern.ui.components.MainButton
 import app.hamstern.ui.components.Panel
 import app.hamstern.ui.components.Stepper
 import app.hamstern.ui.components.ToggleChip
+import app.hamstern.ui.meals.NeedsList
 import app.hamstern.ui.stores.describe
 import kotlin.math.roundToInt
 
@@ -116,6 +117,13 @@ fun ItemScreen(ui: Ui, data: AppData, itemId: String) {
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (UNIT_CHOICES + listOfNotNull(unit)).distinct().forEach { u -> ToggleChip(u, unit == u, { unit = if (unit == u) null else u }) }
+                }
+            }
+
+            if (data.plan.needsOf(itemId).isNotEmpty()) Panel {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Gebraucht für", style = MaterialTheme.typography.titleMedium)
+                    NeedsList(data, itemId)
                 }
             }
 

@@ -132,6 +132,7 @@ fun HomeScreen(ui: Ui, data: AppData) {
                 }
             }
             items(occasions, key = { it.id }) { list -> ListCard(list, data) { ui.nav.navigate(Routes.list(list.id)) } }
+            if (Feature.MEALS in data) item { MealsCard(ui, data, today) }
             if (Feature.TEMPLATES in data) {
                 item { Panel { ActionRow(R.drawable.ic_template, "Vorlagen und Rezepte", "Alle Zutaten auf einmal auf die Liste") { ui.nav.navigate(Routes.TEMPLATES) } } }
             }
@@ -240,6 +241,13 @@ private fun ListCard(list: ShoppingList, data: AppData, onClick: () -> Unit) {
             else Ic(R.drawable.ic_circle_check, null, tint = MaterialTheme.colorScheme.tertiary)
         }
     }
+}
+
+/** Was es heute gibt, und der Weg zum Planer. */
+@Composable
+private fun MealsCard(ui: Ui, data: AppData, today: LocalDate) {
+    val names = data.plan.meals.filter { it.meal.day == today.toString() }.map { it.meal.name }
+    Panel { ActionRow(R.drawable.ic_tools_kitchen_2, "Gerichte-Planer", if (names.isEmpty()) "Mahlzeiten planen und Zutaten einkaufen" else "Heute: ${joinNames(names)}") { ui.nav.navigate(Routes.MEALS) } }
 }
 
 @Composable
