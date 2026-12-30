@@ -40,7 +40,7 @@ test('reads quantities like the app', () => {
 
 test('a new account starts with catalog, household and inbox', () => {
   assert.equal(book.needsStart, false);
-  assert.deepEqual(book.chains.map((c) => c.name), ['dm', 'Edeka', 'Globus', 'Kaufland', 'Lidl', 'Netto', 'Rewe', 'Rossmann', 'Simmel']);
+  assert.deepEqual(book.chains.map((c) => c.name), ['Asia-Markt', 'dm', 'Edeka', 'Globus', 'Kaufland', 'Lidl', 'Netto', 'Rewe', 'Rossmann', 'Simmel']);
   const { tables } = book.export();
   assert.equal(tables.category[0].updated_at, catalog.category[0].updated_at);
   assert.equal(tables.chain_category.length, catalog.chain_category.length);
@@ -317,6 +317,7 @@ test('the real assortment covers everyday things', () => {
   assert.equal(book.quickAdd(book.inbox.id, 'Milch').shops, 'Edeka, Globus, Kaufland, Lidl, Netto, Rewe und Simmel');
   for (const name of ['Banane', 'Gurken', 'Avocados', 'Zwiebel', 'Ei', 'Klopapier', 'Toast', 'Wein']) assert.ok(book.carriers(name).length > 2, name);
   assert.equal(book.describe(place(null, book.carriers('Wimpernserum'))), 'dm und Rossmann');
+  assert.equal(book.describe(place(null, book.carriers('Gochujang'))), 'Asia-Markt');
   assert.deepEqual(book.carriers('Omas Kompott'), []);
   // Andere Wörter führen zu bekannten Produkten und sind nicht selbst welche.
   assert.deepEqual(Object.values(assortment.aliases).flat().filter((name) => !book.products.exact(name)), []);

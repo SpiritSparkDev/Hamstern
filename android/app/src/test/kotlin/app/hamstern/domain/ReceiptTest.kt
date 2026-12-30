@@ -92,6 +92,11 @@ class ReceiptTest {
         assertEquals("Edeka", parseReceipt("EDEKA\nMusterstadt\nMILCH 0,95 B\nSumme 0,95").chainName)
     }
 
+    @Test fun `Asia-Markt am Kopf des Zettels erkennen`() {
+        for (head in listOf("Asia-Markt", "ASIA MARKT", "Asiamarkt Lotus")) assertEquals(head, "Asia-Markt", parseReceipt("$head\nMusterstadt\nREIS 2,95 B\nSumme 2,95").chainName)
+        assertEquals("Rewe", parseReceipt("REWE\nMusterstadt\nASIA NUDELN 0,95 B\nSumme 0,95").chainName)
+    }
+
     @Test fun `Drogerien am Kopf des Zettels erkennen`() {
         fun chain(text: String) = parseReceipt(text).chainName
         assertEquals("dm", chain("dm-drogerie markt\nMusterstadt\nZAHNPASTA 0,95 1\nSUMME EUR 0,95"))

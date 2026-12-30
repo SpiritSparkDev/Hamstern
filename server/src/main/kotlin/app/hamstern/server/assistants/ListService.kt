@@ -33,7 +33,7 @@ class ListService(private val db: Db) {
     internal class Target(val list: ListRow, val chain: Chain?)
 
     internal class State(val c: Connection, val space: LockedSpace) {
-        val chains = c.query("SELECT id, name FROM chain WHERE space_id = ? AND deleted_at IS NULL ORDER BY name", space.id) { Chain(it.uuid("id"), it.getString("name")) }
+        val chains = c.query("SELECT id, name FROM chain WHERE space_id = ? AND deleted_at IS NULL ORDER BY name", space.id) { Chain(it.uuid("id"), it.getString("name")) }.toMutableList()
         val lists = c.query(
             "SELECT id, name, is_inbox, default_chain_id FROM shopping_list WHERE space_id = ? AND visibility = 'household' AND deleted_at IS NULL ORDER BY created_at, id", space.id,
         ) { ListRow(it.uuid("id"), it.getString("name"), it.getBoolean("is_inbox"), it.uuidOrNull("default_chain_id")) }.toMutableList()
@@ -84,8 +84,19 @@ class ListService(private val db: Db) {
             chains.firstOrNull { normalize(it.name) == key }?.let { chain ->
                 return Target(shopList(chain), chain)
             }
-            val list = lists.firstOrNull { normalize(it.name) == key } ?: return null
+            val list = lists.firstOrNull { normalize(it.name) == key } ?: return startChain(key)?.let { Target(shopList(it), it) }
             return Target(list, chains.firstOrNull { it.id == list.chainId })
+        }
+
+        /** Ein neuer Laden aus dem Startkatalog, den noch kein Gerät dieses Haushalts angelegt hat. Gelöschtes bleibt gelöscht. */
+        private fun startChain(key: String): Chain? {
+            val start = START_CHAINS.firstOrNull { normalize(it.name) == key } ?: return null
+            // Dieselbe Zeile wie von App und Webseite, mit dem alten Datum: Jede echte Änderung gewinnt.
+            if (c.exec("INSERT INTO chain (space_id, id, name, color, updated_at) VALUES (?, ?, ?, ?, ?::timestamptz) ON CONFLICT DO NOTHING", space.id, start.id, start.name, start.color, start.updatedAt) == 0) return null
+            start.categoryIds.forEach {
+                c.exec("INSERT INTO chain_category (space_id, chain_id, category_id) SELECT ?, ?, id FROM category WHERE space_id = ? AND id = ?", space.id, start.id, space.id, it)
+            }
+            return Chain(start.id, start.name).also { chains += it }
         }
 
         /** Jeder Laden bekommt beim ersten Artikel eine eigene Liste, wie in der App. */

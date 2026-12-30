@@ -343,8 +343,9 @@ class AssistantTest {
         client.tool(token, "add_items", """{"items":[{"name":"Milch"},{"name":"Klopapier"},{"name":"Tomate"},{"name":"Omas Kompott"}]}""")
         val drugstores = START_ASSORTMENTS.carriers("Wimpernserum").map { it.toString() }.toSet()
         assertEquals(2, drugstores.size)
-        assertEquals(chains.toSet<String?>(), shopsOf("Klopapier"))
-        val grocers = chains - drugstores
+        val asia = START_ASSORTMENTS.carriers("Gochujang").single().toString()
+        assertEquals((chains - asia).toSet<String?>(), shopsOf("Klopapier"))
+        val grocers = chains - drugstores - asia
         for (name in listOf("Milch", "Tomate")) assertEquals(grocers.toSet<String?>(), shopsOf(name), name)
         assertEquals(1, client.openItems(account).count { it.text("name") == "Milch" })
         assertTrue(client.openItems(account).none { it.text("name") == "Milch" && it.text("list_id") == phone.inbox })
@@ -361,6 +362,24 @@ class AssistantTest {
         assertEquals(setOf<String?>(grocers.last()), shopsOf("Milch"))
         client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[grocers.last()]}"}""")
         assertTrue(client.openItems(account).none { it.text("name") == "Milch" })
+    }
+
+    @Test
+    fun `a new start shop is there as soon as somebody names it`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        client.sync(account, phone.export()).tables()
+        client.tool(token, "add_items", """{"list":"Rewe","items":[{"name":"Koriander"}]}""")
+        assertContains(client.tool(token, "add_items", """{"list":"asia-markt","items":[{"name":"Koriander"}]}""").first, "„Rewe“ und „Asia-Markt“")
+        val tables = client.sync(account, phone.export()).tables()
+        assertEquals(1, tables.rows("item").size)
+        val asia = tables.rows("chain").single { it.text("name") == "Asia-Markt" }.text("id")
+        assertEquals(setOf(phone.rewe, asia), tables.rows("item_chain").map { it.text("chain_id") }.toSet())
+        assertEquals(1, tables.rows("shopping_list").count { it.text("default_chain_id") == asia })
+
+        // Wer den Laden gelöscht hat, bekommt ihn nicht zurück.
+        TestDatabase.db.sql { for (table in listOf("chain", "shopping_list")) exec("UPDATE $table SET deleted_at = now() WHERE name = 'Asia-Markt'") }
+        assertContains(client.tool(token, "add_items", """{"list":"Asia-Markt","items":[{"name":"Reis"}]}""").first, "„Asia-Markt“ gibt es nicht")
     }
 
     // --- Gerichte-Planer: dieselben Fälle wie in logic.test.mjs und RepositoryTest der App ---

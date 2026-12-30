@@ -3,6 +3,8 @@ package app.hamstern.data
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -33,6 +35,11 @@ class WebCatalogTest {
         assertEquals(9, Assortments.start.carriers("Klopapier").size)
         assertEquals(7, Assortments.start.carriers("Tomate").size)
         assertEquals(setOf("dm", "Rossmann").map(Catalog::chainId).toSet(), Assortments.start.carriers("Wimpernserum"))
+        val asia = setOf(Catalog.chainId("Asia-Markt"))
+        assertEquals(asia, Assortments.start.carriers("Gochujang"))
+        assertTrue(Assortments.start.carriers("Sojasoße").containsAll(asia))
+        // Alltägliches landet nicht ungefragt beim Asia-Markt.
+        for (name in listOf("Milch", "Zwiebeln", "Eier")) assertFalse(name, Assortments.start.carriers(name).any { it in asia })
         assertEquals(emptySet<String>(), Assortments.start.carriers("Omas Kompott"))
     }
 }

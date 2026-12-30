@@ -40,7 +40,7 @@ private val SKIP_WORDS = listOf("zwischensumme", "mwst", "steuer", "netto umsatz
 private val DEPOSIT_WORDS = listOf("pfand", "leergut", "einweg", "mehrweg")
 private val DISCOUNT_WORDS = listOf("rabatt", "nachlass", "preisvorteil", "coupon", "ersparnis", "aktion", "gutschein", "lidl plus")
 
-private val CHAIN_NAMES = listOf("Simmel", "Rewe", "Edeka", "Lidl", "Globus", "Kaufland", "Netto", "Rossmann", "dm")
+private val CHAIN_NAMES = listOf("Simmel", "Rewe", "Edeka", "Lidl", "Globus", "Kaufland", "Netto", "Rossmann", "dm", "Asia-Markt")
 
 /**
  * Liest den Text eines deutschen Kassenzettels. Die Ketten drucken verschieden, gemeinsam ist: Artikelname links, Betrag
@@ -161,6 +161,8 @@ private fun chainIn(text: String): String? {
             "netto" -> key in top || "netto marken" in normalize(text)
             // Zwei Buchstaben entstehen bei der Texterkennung auch aus Versehen.
             "dm" -> key in top || "dm drogerie" in normalize(text)
+            // Ohne Bindestrich gelesen oder zusammengeschrieben.
+            "asia markt" -> key in normalize(text) || "asiamarkt" in words
             else -> key in words
         }
     }
