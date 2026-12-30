@@ -1,5 +1,5 @@
 // Gerichte-Planer: Mahlzeiten je Tag, ihre Zutaten und was davon auf die Einkaufsliste gehört. Kennt die Oberfläche nicht.
-// Entspricht domain/Meals.kt und dem Abschnitt „Gerichte-Planer“ in data/Repository.kt der App. Immer beide ändern.
+// Entspricht domain/Meals.kt und dem Abschnitt „Gerichte-Planer“ in data/Repository.kt der App, dazu assistants/MealService.kt des Servers. Immer alle ändern.
 import { capitalize, formatQuantity, joinNames, normalize } from './text.js';
 
 /** Wann am Tag. Leer = ohne Angabe. Von jedem darf ein Tag beliebig viele haben. */

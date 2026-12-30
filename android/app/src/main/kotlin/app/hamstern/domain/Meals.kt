@@ -12,7 +12,8 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /*
- * Regeln des Gerichte-Planers ohne Datenbank. Entspricht js/meals.js der Webseite, immer beide ändern.
+ * Regeln des Gerichte-Planers ohne Datenbank. Entspricht js/meals.js der Webseite und
+ * assistants/MealService.kt des Servers, immer alle ändern.
  */
 
 /** Wann am Tag. Von jedem darf ein Tag beliebig viele haben. */

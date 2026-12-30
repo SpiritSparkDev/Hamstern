@@ -206,7 +206,7 @@ class AssistantTest {
         assertEquals(HttpStatusCode.Accepted, client.mcp(token, """{"jsonrpc":"2.0","method":"notifications/initialized"}""").status)
         val tools = client.mcp(token, """{"jsonrpc":"2.0","id":"a","method":"tools/list"}""", "MCP-Protocol-Version" to "2025-06-18").json()
         assertEquals("a", tools.text("id"))
-        assertEquals(listOf("add_items", "show_lists", "remove_items"), tools.getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject.text("name") })
+        assertEquals(listOf("add_items", "show_lists", "remove_items", "show_meals", "plan_meals", "change_meal", "remove_meals", "shop_meals"), tools.getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject.text("name") })
         assertEquals(HttpStatusCode.MethodNotAllowed, client.get("/mcp").status)
         assertEquals(HttpStatusCode.Forbidden, client.mcp(token, "{}", HttpHeaders.Origin to "https://evil.example").status)
     }
@@ -361,5 +361,91 @@ class AssistantTest {
         assertEquals(setOf<String?>(grocers.last()), shopsOf("Milch"))
         client.tool(token, "remove_items", """{"names":["Milch"],"list":"${names[grocers.last()]}"}""")
         assertTrue(client.openItems(account).none { it.text("name") == "Milch" })
+    }
+
+    // --- Gerichte-Planer: dieselben Fälle wie in logic.test.mjs und RepositoryTest der App ---
+
+    private fun JsonObject.live(table: String) = rows(table).filter { it.text("deleted_at") == null }
+    private fun JsonObject.amount(name: String) = live("item").singleOrNull { it.text("name") == name }?.let { it.text("quantity")?.toBigDecimal()?.stripTrailingZeros()?.toPlainString() to it.text("unit") }
+    private val today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Berlin"))
+
+    @Test
+    fun `meals are planned, shopped, changed and removed`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        suspend fun tables() = client.sync(account, phone.export()).tables()
+        suspend fun ask(tool: String, arguments: String) = client.tool(token, tool, arguments).also { assertFalse(it.second, it.first) }.first
+        tables()
+        client.tool(token, "add_items", """{"items":[{"name":"Milch","quantity":1,"unit":"l"}]}""")
+
+        val plan = """{"meals":[
+            {"name":"Lasagne","day":"$today","slot":"dinner","save_as_dish":true,"ingredients":[{"name":"Hackfleisch","quantity":500,"unit":"g"},{"name":"Milch","quantity":500,"unit":"ml"},{"name":"Salz","at_home":true}]},
+            {"name":"Chili","day":"${today.plusDays(2)}","ingredients":[{"name":"hackfleisch","quantity":1,"unit":"Kilo"},{"name":"Mais","quantity":2,"unit":"Dosen"}]}]}"""
+        assertContains(ask("plan_meals", plan), "Noch nicht auf der Einkaufsliste: Hackfleisch, Milch, Mais")
+        ask("plan_meals", plan)
+        assertEquals(2, tables().live("meal").size, "wiederholt steht nichts doppelt im Plan")
+        assertContains(ask("shop_meals", "{}"), "1,5 kg Hackfleisch")
+        ask("shop_meals", "{}")
+        var now = tables()
+        assertEquals("1.5" to "kg", now.amount("Hackfleisch"))
+        assertEquals("1.5" to "l", now.amount("Milch"))
+        assertNull(now.amount("Salz"))
+        val meat = now.live("item").single { it.text("name") == "Hackfleisch" }.text("id")
+        assertEquals(2, now.rows("meal_item").count { it.text("item_id") == meat })
+        val lists = ask("show_lists", "{}")
+        assertTrue(Regex("1,5 kg Hackfleisch \\(für Lasagne \\(.*500 g\\) und Chili \\(.*1 kg\\)\\)").containsMatchIn(lists), lists)
+
+        assertContains(ask("change_meal", """{"name":"chili","servings":2,"new_day":"${today.plusDays(3)}","slot":"lunch","set_ingredients":[{"name":"Bohnen","quantity":1,"unit":"Dose"}],"remove_ingredients":["Mais"]}"""), "Bohnen (fehlt noch)")
+        now = tables()
+        assertEquals("1" to "kg", now.amount("Hackfleisch"))
+        assertNull(now.amount("Mais"))
+        assertEquals(listOf(today.plusDays(3).toString(), "lunch", "2"), now.live("meal").single { it.text("name") == "Chili" }.let { listOf(it.text("day"), it.text("slot"), it.text("servings")) })
+
+        assertContains(ask("remove_meals", """{"meals":[{"name":"Lasagne"},{"name":"Suppe"}]}"""), "„Suppe“ ist nicht geplant")
+        now = tables()
+        assertEquals("500" to "g", now.amount("Hackfleisch"))
+        assertEquals("1" to "l", now.amount("Milch"), "was vorher auf der Liste stand, bleibt")
+
+        // Ein gespeichertes Gericht bringt seine Zutaten mit, umgerechnet auf die Personen.
+        val again = ask("plan_meals", """{"add_to_shopping_list":true,"meals":[{"name":"lasagne","day":"${today.plusDays(1)}","servings":8}]}""")
+        assertContains(again, "aus dem gespeicherten Gericht")
+        assertEquals("1.5" to "kg", tables().amount("Hackfleisch"))
+        assertContains(ask("show_meals", "{}"), "Gespeicherte Gerichte:\n- Lasagne (für 4): 500 g Hackfleisch")
+    }
+
+    @Test
+    fun `meals keep bought and private things alone and ask back when unclear`() = withApp { client ->
+        val account = client.newAccount()
+        val token = client.connect(account)
+        assertTrue(client.tool(token, "show_meals", "{}").second)
+        val secret = id()
+        val bought = id()
+        val hidden = id()
+        val meal = id()
+        fun entry(position: Int, name: String, item: String) =
+            row("meal_id" to meal, "position" to position, "name" to name, "quantity" to 1, "unit" to null, "item_id" to item, "item_created" to true, "at_home" to false)
+        phone.tables["shopping_list"] = phone.tables.getValue("shopping_list") + phone.list(secret, "Geschenke", visibility = "private")
+        phone.tables["item"] = listOf(
+            phone.item(bought, phone.inbox, "Brot", more = arrayOf("quantity" to 1, "checked" to true, "checked_at" to TestPhone.OLD)),
+            phone.item(hidden, secret, "Ring", more = arrayOf("quantity" to 1)),
+        )
+        phone.tables["meal"] = listOf(row("id" to meal, "day" to today.toString(), "slot" to null, "name" to "Brotzeit", "servings" to 2, "created_by" to phone.person, "created_at" to TestPhone.OLD, "updated_at" to TestPhone.OLD, "deleted_at" to null))
+        phone.tables["meal_item"] = listOf(entry(0, "Brot", bought), entry(1, "Ring", hidden))
+        client.sync(account, phone.export(personal = true)).tables()
+        val shown = client.tool(token, "show_meals", "{}").first
+        assertContains(shown, "1× Brot (gekauft)")
+        assertContains(shown, "1× Ring (fehlt noch)")
+        client.tool(token, "remove_meals", """{"meals":[{"name":"Brotzeit"}]}""")
+        val left = client.sync(account, phone.export(personal = true)).tables().rows("item").filter { it.text("deleted_at") == null }.map { it.text("name") }
+        assertEquals(setOf<String?>("Brot", "Ring"), left.toSet())
+
+        val twice = """{"meals":[{"name":"Suppe","day":"$today","ingredients":[]},{"name":"Suppe","day":"${today.plusDays(1)}"}]}"""
+        client.tool(token, "plan_meals", twice)
+        val (unclear, failed) = client.tool(token, "change_meal", """{"name":"Suppe","servings":3}""")
+        assertTrue(failed)
+        assertContains(unclear, "mehrmals geplant")
+        for (bad in listOf("""{"meals":[{"name":"Suppe"}]}""", """{"meals":[{"name":"Suppe","day":"morgen"}]}""", """{"meals":[{"name":"Suppe","day":"$today","servings":0}]}""", """{"meals":[{"name":"Suppe","day":"$today","slot":"brunch"}]}""")) {
+            assertTrue(client.tool(token, "plan_meals", bad).second, bad)
+        }
     }
 }

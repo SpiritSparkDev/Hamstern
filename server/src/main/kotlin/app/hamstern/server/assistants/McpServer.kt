@@ -17,6 +17,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import java.util.Base64
 import java.util.UUID
 
@@ -28,14 +29,15 @@ private val LEGACY = listOf("2025-11-25", "2025-06-18", "2025-03-26")
 
 private const val META = "io.modelcontextprotocol"
 private const val MAX_ITEMS = 100
+private const val MAX_MEALS = 50
 
 class McpReply(val status: HttpStatusCode, val body: JsonObject?)
 
 /**
  * Model Context Protocol über einfache POST-Anfragen, ohne Sitzungen und ohne Ereignisstrom. Beides ist freigestellt,
- * und drei kurze Werkzeuge brauchen es nicht. Spricht die Fassung 2026-07-28 und die drei davor.
+ * und kurze Werkzeuge brauchen es nicht. Spricht die Fassung 2026-07-28 und die drei davor.
  */
-class McpServer(private val lists: ListService) {
+class McpServer(private val lists: ListService, private val meals: MealService) {
 
     suspend fun handle(userId: UUID, text: String, header: (String) -> String?): McpReply {
         val request = runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: return error(null, -32700, "Kein gültiges JSON")
@@ -99,7 +101,12 @@ class McpServer(private val lists: ListService) {
             when (val name = params.text("name")) {
                 "add_items" -> lists.add(userId, newItems(arguments))
                 "show_lists" -> lists.show(userId)
-                "remove_items" -> lists.remove(userId, names(arguments), clean(arguments.text("list"), 80))
+                "remove_items" -> lists.remove(userId, names(arguments, "names"), clean(arguments.text("list"), 80))
+                "show_meals" -> meals.show(userId, period(arguments))
+                "plan_meals" -> meals.plan(userId, rows(arguments, "meals", MAX_MEALS).map(::newMeal), arguments.flag("add_to_shopping_list"))
+                "change_meal" -> meals.change(userId, mealRef(arguments), mealChange(arguments))
+                "remove_meals" -> meals.remove(userId, rows(arguments, "meals", MAX_MEALS).map(::mealRef))
+                "shop_meals" -> meals.shop(userId, period(arguments), names(arguments, "meals", optional = true), names(arguments, "at_home", optional = true))
                 else -> return error(id, -32602, "Unknown tool: $name")
             } to false
         } catch (e: ToolException) {
@@ -118,18 +125,66 @@ class McpServer(private val lists: ListService) {
         return rows.map { row ->
             val item = row as? JsonObject ?: throw ToolException("Jeder Artikel braucht einen Namen")
             val name = clean(item.text("name"), 120)?.takeIf { it.any(Char::isLetterOrDigit) } ?: throw ToolException("Jeder Artikel braucht einen Namen")
-            val quantity = item.text("quantity")?.let { given ->
-                given.replace(',', '.').toBigDecimalOrNull()?.takeIf { it.abs() < MAX_QUANTITY }?.setScale(3, RoundingMode.HALF_UP)?.takeIf { it.signum() > 0 }
-                    ?: throw ToolException("Die Menge „${given.take(20)}“ bei „$name“ ist keine Zahl zwischen 0 und 100000")
-            }
+            val quantity = quantity(item, name)
             // Eine Einheit ohne Menge sagt nichts.
             val unit = if (quantity == null) null else clean(item.text("unit"), 20)?.let(::normalizeUnit)
             NewItem(name, quantity, unit, clean(item.text("note"), 300), clean(item.text("list"), 80) ?: common)
         }
     }
 
-    private fun names(arguments: JsonObject): List<String> {
-        val names = (arguments["names"] as? JsonArray).orEmpty().mapNotNull { clean((it as? JsonPrimitive)?.contentOrNull, 120) }
+    private fun quantity(row: JsonObject, name: String): BigDecimal? = row.text("quantity")?.let { given ->
+        given.replace(',', '.').toBigDecimalOrNull()?.takeIf { it.abs() < MAX_QUANTITY }?.setScale(3, RoundingMode.HALF_UP)?.takeIf { it.signum() > 0 }
+            ?: throw ToolException("Die Menge „${given.take(20)}“ bei „$name“ ist keine Zahl zwischen 0 und 100000")
+    }
+
+    // --- Gerichte-Planer ---
+
+    private fun JsonObject.flag(key: String) = text(key) == "true"
+
+    private fun rows(arguments: JsonObject, key: String, max: Int): List<JsonObject> {
+        val rows = (arguments[key] as? JsonArray).orEmpty().map { it as? JsonObject ?: throw ToolException("$key: Jeder Eintrag muss ein Objekt sein") }
+        if (rows.isEmpty() || rows.size > max) throw ToolException("Bitte 1 bis $max Einträge in $key")
+        return rows
+    }
+
+    private fun day(arguments: JsonObject, key: String): LocalDate? = clean(arguments.text(key), 40)?.let {
+        runCatching { LocalDate.parse(it) }.getOrNull() ?: throw ToolException("„$it“ ist kein Tag. Bitte als JJJJ-MM-TT angeben, zum Beispiel 2027-01-15")
+    }
+
+    private fun number(arguments: JsonObject, key: String, max: Int): Int? = arguments.text(key)?.let {
+        it.toIntOrNull()?.takeIf { n -> n in 1..max } ?: throw ToolException("$key muss eine ganze Zahl von 1 bis $max sein")
+    }
+
+    private fun slot(arguments: JsonObject): String? = clean(arguments.text("slot"), 20)?.let {
+        it.takeIf { it in SLOTS } ?: throw ToolException("slot muss eines davon sein: ${SLOTS.keys.joinToString()}")
+    }
+
+    private fun period(arguments: JsonObject) = Period(day(arguments, "from"), number(arguments, "days", 60) ?: 7)
+
+    private fun mealName(row: JsonObject, key: String = "name"): String =
+        clean(row.text(key), 80)?.takeIf { it.any(Char::isLetterOrDigit) } ?: throw ToolException("Jede Mahlzeit braucht einen Namen")
+
+    private fun mealRef(row: JsonObject) = MealRef(mealName(row), day(row, "day"))
+
+    private fun ingredients(row: JsonObject, key: String): List<Ingredient>? = (row[key] as? JsonArray)?.also { if (it.size > MAX_ITEMS) throw ToolException("Höchstens $MAX_ITEMS Zutaten") }?.map {
+        val item = it as? JsonObject ?: throw ToolException("Jede Zutat braucht einen Namen")
+        val name = clean(item.text("name"), 120)?.takeIf { it.any(Char::isLetterOrDigit) } ?: throw ToolException("Jede Zutat braucht einen Namen")
+        val quantity = quantity(item, name)
+        Ingredient(name.replaceFirstChar(Char::uppercase), Measure(quantity, if (quantity == null) null else clean(item.text("unit"), 20)?.let(::normalizeUnit)), item.flag("at_home"))
+    }
+
+    private fun newMeal(row: JsonObject) = NewMeal(
+        mealName(row), day(row, "day") ?: throw ToolException("Bei „${mealName(row)}“ fehlt der Tag (day)"), slot(row), number(row, "servings", 50), ingredients(row, "ingredients"), row.flag("save_as_dish"),
+    )
+
+    private fun mealChange(arguments: JsonObject) = MealChange(
+        if ("new_name" in arguments) mealName(arguments, "new_name") else null, day(arguments, "new_day"), slot(arguments), number(arguments, "servings", 50),
+        ingredients(arguments, "set_ingredients").orEmpty(), names(arguments, "remove_ingredients", optional = true),
+    )
+
+    private fun names(arguments: JsonObject, key: String, optional: Boolean = false): List<String> {
+        val names = (arguments[key] as? JsonArray).orEmpty().mapNotNull { clean((it as? JsonPrimitive)?.contentOrNull, 120) }
+        if (names.isEmpty() && optional) return names
         if (names.isEmpty() || names.size > MAX_ITEMS) throw ToolException("Bitte 1 bis $MAX_ITEMS Namen angeben")
         return names
     }
@@ -179,7 +234,8 @@ class McpServer(private val lists: ListService) {
 
         const val INSTRUCTIONS =
             "Hamstern ist die gemeinsame Einkaufsliste des Haushalts. Nutze add_items, sobald jemand etwas auf die Einkaufsliste oder zu Hamstern setzen will. " +
-                "Nennt die Person keinen Laden, lass list weg und frag nicht nach: Der Artikel kommt dann in alle Läden, die ihn führen. Was Hamstern nicht kennt, landet unter „Noch zu verteilen“."
+                "Nennt die Person keinen Laden, lass list weg und frag nicht nach: Der Artikel kommt dann in alle Läden, die ihn führen. Was Hamstern nicht kennt, landet unter „Noch zu verteilen“. " +
+                "Dazu gehört ein Gerichte-Planer mit Mahlzeiten je Tag. Nutze plan_meals, wenn jemand Essen plant, und shop_meals, um die Zutaten auf die Einkaufsliste zu setzen."
 
         val TOOLS: JsonElement = Json.parseToJsonElement(
             """
@@ -231,6 +287,124 @@ class McpServer(private val lists: ListService) {
                   "required": ["names"]
                 },
                 "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false}
+              },
+              {
+                "name": "show_meals",
+                "title": "Gerichte-Planer ansehen",
+                "description": "Zeigt die geplanten Mahlzeiten mit Zutaten und ob diese schon auf der Einkaufsliste stehen, dazu die gespeicherten Gerichte und das heutige Datum. Vor dem Planen aufrufen, wenn unklar ist, was schon geplant oder gespeichert ist.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {"type": "string", "description": "Erster Tag als JJJJ-MM-TT, sonst heute"},
+                    "days": {"type": "integer", "minimum": 1, "maximum": 60, "description": "Anzahl Tage, sonst 7"}
+                  }
+                },
+                "annotations": {"readOnlyHint": true, "openWorldHint": false}
+              },
+              {
+                "name": "plan_meals",
+                "title": "Mahlzeiten planen",
+                "description": "Plant eine oder mehrere Mahlzeiten. Ein Tag darf beliebig viele haben. Alle in einem Aufruf schicken. Steht dieselbe Mahlzeit an dem Tag schon im Plan, wird sie geändert statt doppelt geplant.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "meals": {
+                      "type": "array", "minItems": 1, "maxItems": $MAX_MEALS,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {"type": "string", "description": "Name des Gerichts. Beispiel: Lasagne"},
+                          "day": {"type": "string", "description": "Tag als JJJJ-MM-TT"},
+                          "slot": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"], "description": "Tageszeit, nur wenn genannt oder klar"},
+                          "servings": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Personen. Weglassen, wenn nicht genannt"},
+                          "ingredients": {
+                    "type": "array", "maxItems": $MAX_ITEMS,
+                    "description": "Alle Zutaten. Weglassen, wenn es ein gespeichertes Gericht mit diesem Namen gibt: Dann werden dessen Zutaten auf die Personenzahl umgerechnet. Sonst eigene übliche Zutaten und Mengen vorschlagen",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {"type": "string", "description": "Nur die Zutat auf Deutsch, möglichst allgemein, ohne Menge. Beispiel: Hackfleisch"},
+                        "quantity": {"type": "number", "description": "Menge für die ganze Mahlzeit, nicht je Person"},
+                        "unit": {"type": "string", "description": "Einheit wie bei add_items. Weglassen bei einfachen Anzahlen"},
+                        "at_home": {"type": "boolean", "description": "true, wenn die Person sagt, dass sie die Zutat noch hat"}
+                      },
+                      "required": ["name"]
+                    }
+                  },
+                          "save_as_dish": {"type": "boolean", "description": "true, wenn das Gericht zum Wiederverwenden gespeichert werden soll. Ein gespeichertes mit demselben Namen wird ersetzt"}
+                        },
+                        "required": ["name", "day"]
+                      }
+                    },
+                    "add_to_shopping_list": {"type": "boolean", "description": "true, wenn die Person die Zutaten auch einkaufen will. Sonst weglassen und danach anbieten"}
+                  },
+                  "required": ["meals"]
+                },
+                "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+              },
+              {
+                "name": "change_meal",
+                "title": "Mahlzeit ändern",
+                "description": "Ändert eine geplante Mahlzeit: verschieben, umbenennen, andere Personenzahl (Mengen werden umgerechnet), einzelne Zutaten dazu oder weg. Die Einkaufsliste ändert sich mit.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {"type": "string", "description": "Jetziger Name der Mahlzeit"},
+                    "day": {"type": "string", "description": "Jetziger Tag als JJJJ-MM-TT, nötig, wenn sie mehrmals geplant ist"},
+                    "new_name": {"type": "string"},
+                    "new_day": {"type": "string", "description": "Neuer Tag als JJJJ-MM-TT"},
+                    "slot": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"], "description": "Tageszeit, nur wenn genannt oder klar"},
+                    "servings": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Personen. Neue Personenzahl"},
+                    "set_ingredients": {
+                    "type": "array", "maxItems": $MAX_ITEMS,
+                    "description": "Zutaten, die dazukommen. Gibt es sie in der Mahlzeit schon, gilt die neue Menge",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {"type": "string", "description": "Nur die Zutat auf Deutsch, möglichst allgemein, ohne Menge. Beispiel: Hackfleisch"},
+                        "quantity": {"type": "number", "description": "Menge für die ganze Mahlzeit, nicht je Person"},
+                        "unit": {"type": "string", "description": "Einheit wie bei add_items. Weglassen bei einfachen Anzahlen"},
+                        "at_home": {"type": "boolean", "description": "true, wenn die Person sagt, dass sie die Zutat noch hat"}
+                      },
+                      "required": ["name"]
+                    }
+                  },
+                    "remove_ingredients": {"type": "array", "maxItems": $MAX_ITEMS, "items": {"type": "string"}, "description": "Namen der Zutaten, die wegfallen"}
+                  },
+                  "required": ["name"]
+                },
+                "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false}
+              },
+              {
+                "name": "remove_meals",
+                "title": "Mahlzeiten streichen",
+                "description": "Streicht geplante Mahlzeiten. Was nur ihretwegen auf der Einkaufsliste steht, verschwindet dort auch. Gespeicherte Gerichte bleiben.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "meals": {
+                      "type": "array", "minItems": 1, "maxItems": $MAX_MEALS,
+                      "items": {"type": "object", "properties": {"name": {"type": "string"}, "day": {"type": "string", "description": "Tag als JJJJ-MM-TT, nötig, wenn sie mehrmals geplant ist"}}, "required": ["name"]}
+                    }
+                  },
+                  "required": ["meals"]
+                },
+                "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false}
+              },
+              {
+                "name": "shop_meals",
+                "title": "Zutaten einkaufen",
+                "description": "Setzt die fehlenden Zutaten geplanter Mahlzeiten auf die Einkaufsliste, gleiche Zutaten einmal mit der Summe. Dafür nicht add_items nehmen, sonst fehlt der Hinweis, wofür eine Zutat gebraucht wird.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {"type": "string", "description": "Erster Tag als JJJJ-MM-TT, sonst heute"},
+                    "days": {"type": "integer", "minimum": 1, "maximum": 60, "description": "Anzahl Tage, sonst 7"},
+                    "meals": {"type": "array", "maxItems": $MAX_MEALS, "items": {"type": "string"}, "description": "Nur diese Mahlzeiten, sonst alle im Zeitraum"},
+                    "at_home": {"type": "array", "maxItems": $MAX_ITEMS, "items": {"type": "string"}, "description": "Zutaten, die noch zu Hause sind und nicht gekauft werden"}
+                  }
+                },
+                "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
               }
             ]
             """,
