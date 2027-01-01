@@ -46,5 +46,7 @@ val SYNC_TABLES: List<SyncTable> = listOf(
     table("shopping_trip", may("person_id", "person"), may("chain_id", "chain"), may("store_id", "store")),
     table("template", may("created_by", "person")),
     children("template_item", must("template_id", "template"), keys = listOf("template_id", "position")),
+    table("meal", may("created_by", "person")),
+    children("meal_item", must("meal_id", "meal"), may("item_id", "item"), keys = listOf("meal_id", "position")),
     table("payment", must("from_person_id", "person"), must("to_person_id", "person")),
 )

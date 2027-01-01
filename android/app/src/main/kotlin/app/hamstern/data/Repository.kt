@@ -3,7 +3,16 @@ package app.hamstern.data
 import androidx.room.withTransaction
 import app.hamstern.domain.Costs
 import app.hamstern.domain.Debt
+import app.hamstern.domain.Measure
+import app.hamstern.domain.Ingredient
+import app.hamstern.domain.MealPlan
 import app.hamstern.domain.ParsedEntry
+import app.hamstern.domain.Wanted
+import app.hamstern.domain.amount
+import app.hamstern.domain.mergeIngredients
+import app.hamstern.domain.minus
+import app.hamstern.domain.plus
+import app.hamstern.domain.totals
 import app.hamstern.domain.balances
 import app.hamstern.domain.debts
 import app.hamstern.domain.KnownHere
@@ -109,6 +118,12 @@ class AppData(
 
     private val occasionIds = lists.filter { it.isOccasion }.mapTo(mutableSetOf()) { it.id }
 
+    /** Gerichte-Planer. Abgeschaltet ist er leer, dann verschwinden auch die Hinweise am Artikel. */
+    val plan: MealPlan = MealPlan(if (Feature.MEALS in features) more.meals else emptyList(), items) { item ->
+        // Anlässe und private Listen bleiben getrennt.
+        item.listId == inbox?.id || lists.any { it.id == item.listId && it.defaultChainId != null && it.visibility != Visibility.PRIVATE }
+    }
+
     /** Name des Anlasses, zu dem ein Artikel gehört. */
     fun occasionOf(item: Item): String? = item.listId.takeIf { it in occasionIds }?.let { id -> lists.first { it.id == id }.name }
 
@@ -192,6 +207,7 @@ class More(
     val receipts: List<Receipt>,
     val payments: List<Payment>,
     val wishes: Wishes,
+    val meals: List<MealWithItems>,
 )
 
 class Wishes(val requesters: Map<String, List<ItemRequester>>, val privateItems: Set<String>, val joinedAt: Map<String, Instant>)
@@ -285,7 +301,8 @@ class Repository(
     private val wishes = combine(dao.requesters(), dao.privateItems(), dao.members()) { all, hidden, members ->
         Wishes(all.groupBy { it.itemId }, hidden.toSet(), members.groupBy { it.personId }.mapValues { (_, rows) -> rows.minOf { it.joinedAt } })
     }
-    private val more = combine(dao.openTrips(), dao.templates(), dao.receipts(), dao.payments(), wishes, ::More)
+    private val more = combine(dao.openTrips(), dao.templates(), dao.receipts(), dao.payments(), wishes, ::PartsOfMore)
+        .combine(dao.meals()) { p, meals -> More(p.trips, p.templates, p.receipts, p.payments, p.wishes, meals) }
 
     private val rows = combine(dao.items(), dao.stores(), ::Pair)
 
@@ -309,6 +326,8 @@ class Repository(
             stock = stock,
         )
     }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
+
+    private class PartsOfMore(val trips: List<ShoppingTrip>, val templates: List<TemplateWithItems>, val receipts: List<Receipt>, val payments: List<Payment>, val wishes: Wishes)
 
     private class Base(
         val meId: String?,
@@ -730,6 +749,117 @@ class Repository(
                 existing.quantity == null && e.quantity != null -> dao.put(existing.copy(quantity = e.quantity, unit = e.unit, updatedAt = now()))
             }
         }
+    }
+
+    // --- Gerichte-Planer --------------------------------------------------------------------------
+    // Dieselben Regeln wie js/meals.js der Webseite.
+
+    /** Was eine Änderung am Plan überschrieben hat, für "Rückgängig". */
+    class PlanUndo(val meals: List<MealWithItems>, val items: List<Item>)
+
+    private suspend fun snapshot(meals: List<MealWithItems>) = PlanUndo(meals, meals.flatMap { it.items }.mapNotNull { it.itemId }.distinct().mapNotNull { dao.item(it) })
+
+    suspend fun undoPlan(undo: PlanUndo) = db.withTransaction {
+        undo.items.forEach { dao.put(it.copy(updatedAt = now())) }
+        undo.meals.forEach { putMeal(it.meal, it.items) }
+    }
+
+    private suspend fun putMeal(meal: Meal, items: List<MealItem>) {
+        dao.put(meal.copy(updatedAt = now()))
+        dao.clearMealItems(meal.id)
+        dao.insertMealItems(items.mapIndexed { i, row -> row.copy(mealId = meal.id, position = i) })
+    }
+
+    private suspend fun putAmount(item: Item, amount: Measure) {
+        if (item.amount != amount) dao.put(item.copy(quantity = amount.quantity, unit = amount.unit, updatedAt = now()))
+    }
+
+    /** Was von einem Artikel ohne diese Zutat bleibt. Ist das nichts, zählt, was die anderen brauchen, etwa bei einer anderen Einheit. */
+    private fun Item.without(entry: MealItem, others: List<MealItem>): Measure =
+        (amount - entry.amount).let { rest -> if (rest.quantity == null) totals(others.map { it.amount }).firstOrNull() ?: rest else rest }
+
+    private suspend fun othersThan(entry: MealItem, itemId: String) = dao.needsOf(itemId).filter { it.mealId != entry.mealId || it.position != entry.position }
+
+    /** Eine Zutat fällt weg. Ihr Anteil am Artikel auch, und steht der nur ihretwegen da, verschwindet er ganz. */
+    private suspend fun release(entry: MealItem) {
+        val item = openItem(entry.itemId) ?: return
+        val others = othersThan(entry, item.id)
+        if (others.isEmpty() && entry.itemCreated) dao.put(item.copy(deletedAt = now(), updatedAt = now()))
+        else putAmount(item, item.without(entry, others))
+    }
+
+    private suspend fun liveItem(id: String?): Item? = id?.let { dao.item(it) }?.takeIf { it.deletedAt == null && dao.list(it.listId)?.deletedAt == null }
+    private suspend fun openItem(id: String?): Item? = liveItem(id)?.takeIf { !it.checked }
+
+    /**
+     * Speichert eine Mahlzeit. Steht eine Zutat schon auf der Einkaufsliste, ändert sich dort die Menge mit. Gekauftes bleibt
+     * gekauft. Gibt die ID zurück.
+     */
+    suspend fun saveMeal(id: String?, day: String, slot: String?, name: String, servings: Int, ingredients: List<Ingredient>): String = db.withTransaction {
+        val old = id?.let { dao.meal(it) }
+        val meal = old?.meal?.copy(day = day, slot = slot, name = name.trim(), servings = servings)
+            ?: Meal(newId(), day, slot, name.trim(), servings, preferences.meId.value, now(), now())
+        val rest = old?.items.orEmpty().toMutableList()
+        val rows = mergeIngredients(ingredients).map { e ->
+            val known = rest.firstOrNull { normalize(it.name) == normalize(e.name) }?.also { rest.remove(it) }
+            val row = MealItem(meal.id, 0, e.name.trim().replaceFirstChar { it.uppercase() }.take(120), e.quantity, e.unit, atHome = e.atHome)
+            when {
+                known == null -> row
+                e.atHome -> row.also { release(known) }
+                liveItem(known.itemId) == null -> row
+                else -> {
+                    openItem(known.itemId)?.takeIf { known.amount != row.amount }?.let { item ->
+                        putAmount(item, item.without(known, othersThan(known, item.id)) + row.amount)
+                    }
+                    row.copy(itemId = known.itemId, itemCreated = known.itemCreated)
+                }
+            }
+        }
+        rest.forEach { release(it) }
+        putMeal(meal, rows)
+        meal.id
+    }
+
+    suspend fun deleteMeal(id: String): PlanUndo? = db.withTransaction {
+        val old = dao.meal(id) ?: return@withTransaction null
+        val undo = snapshot(listOf(old))
+        // Zuerst löschen, dann zählt sie bei "wofür noch" nicht mehr mit.
+        dao.put(old.meal.copy(deletedAt = now(), updatedAt = now()))
+        old.items.forEach { release(it) }
+        undo
+    }
+
+    /** Setzt Zutaten auf die Einkaufsliste, jede einmal mit der ganzen Menge. [atHome] sind die, die noch da sind. */
+    suspend fun shopFor(wanted: List<Wanted>, atHome: List<Wanted> = emptyList()) = db.withTransaction {
+        val inbox = dao.inboxes().firstOrNull() ?: return@withTransaction
+        val links = HashMap<Pair<String, Int>, (MealItem) -> MealItem>()
+        wanted.forEach { want ->
+            val result = add(inbox.id, want.name, data.value?.products?.guess(want.name), null, null)
+            val itemId = when (result) {
+                is AddResult.Added -> result.itemId
+                is AddResult.AlreadyOnList -> result.itemId
+                is AddResult.OnOtherList -> result.itemId
+                is AddResult.Joined -> result.before.itemId
+            }
+            val needs = dao.needsOf(itemId)
+            val created = result is AddResult.Added || (needs.isNotEmpty() && needs.all { it.itemCreated })
+            dao.item(itemId)?.let { item -> putAmount(item, want.uses.fold(item.amount) { sum, use -> sum + use.entry.amount }) }
+            want.uses.forEach { use -> links[use.entry.mealId to use.entry.position] = { it.copy(itemId = itemId, itemCreated = created, atHome = false) } }
+        }
+        atHome.flatMap { it.uses }.forEach { use -> links[use.entry.mealId to use.entry.position] = { it.copy(itemId = null, itemCreated = false, atHome = true) } }
+        links.keys.map { it.first }.distinct().forEach { mealId ->
+            dao.meal(mealId)?.let { m -> putMeal(m.meal, m.items.map { row -> links[mealId to row.position]?.invoke(row) ?: row }) }
+        }
+    }
+
+    /** Speichert ein Gericht zum Wiederverwenden als Vorlage. Gibt es den Namen schon, gilt die neue Fassung. */
+    suspend fun saveDish(name: String, servings: Int, ingredients: List<Ingredient>) {
+        val old = data.value?.more?.templates?.firstOrNull { normalize(it.template.name) == normalize(name) }
+        saveTemplate(old?.template?.id, name, servings, mergeIngredients(ingredients).map { ParsedEntry(it.name, it.quantity, it.unit) })
+    }
+
+    suspend fun setQuantity(itemId: String, quantity: Double?) {
+        dao.item(itemId)?.let { dao.put(it.copy(quantity = quantity, updatedAt = now())) }
     }
 
     // --- Abrechnung -------------------------------------------------------------------------------

@@ -224,7 +224,8 @@ class ReceiptFlowTest {
 
         tap("Läden")
         tap("Läden verwalten")
-        waitFor("Sortiment und Preise (3)")
+        // Rewe steht im Alphabet weit unten und ist erst nach dem Scrollen da.
+        waitFor("Asia-Markt")
         scrollTo("Sortiment und Preise (3)")
         shot("42-laeden")
         tap("Sortiment und Preise (3)")

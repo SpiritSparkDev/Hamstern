@@ -43,6 +43,16 @@ val START_PRODUCTS: List<KnownProduct> by lazy {
     }
 }
 
+/** Ein Laden aus dem Startkatalog mit den Bereichen, die er führt. */
+class StartChain(val id: UUID, val name: String, val color: Int, val updatedAt: String, val categoryIds: List<UUID>)
+
+val START_CHAINS: List<StartChain> by lazy {
+    val root = Json.parseToJsonElement(KnownProduct::class.java.getResource("/web/catalog.json")!!.readText()).jsonObject
+    fun rows(table: String) = root.getValue(table).jsonArray.map { row -> row.jsonObject.mapValues { it.value.jsonPrimitive.content } }
+    val areas = rows("chain_category").groupBy({ it.getValue("chain_id") }, { UUID.fromString(it.getValue("category_id")) })
+    rows("chain").map { StartChain(UUID.fromString(it.getValue("id")), it.getValue("name"), it.getValue("color").toInt(), it.getValue("updated_at"), areas[it.getValue("id")].orEmpty()) }
+}
+
 /** Was die Läden aus dem Startkatalog führen, angenommenes eingeschlossen: Kennung der Kette, dazu die Vergleichsformen der Namen. */
 class Assortments(val byChain: Map<UUID, Set<String>>, private val aliases: Map<String, List<String>>) {
     /** Ketten, die einen Artikel führen. Leer bei Unbekanntem. */

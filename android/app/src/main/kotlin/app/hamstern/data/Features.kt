@@ -20,6 +20,7 @@ enum class Feature(val group: FeatureGroup, val title: String, val text: String,
     LINKS(FeatureGroup.ENTRY, "Links zu Online-Shops", "Merkt sich am Artikel einen Link, zum Beispiel zu Amazon"),
     REGULAR(FeatureGroup.ENTRY, "Regelmäßiges vorschlagen", "Erinnert an das, was nach deinem Rhythmus wieder fällig ist"),
     TEMPLATES(FeatureGroup.ENTRY, "Vorlagen und Rezepte", "Legt alle Zutaten auf einmal auf die Liste, passend zur Personenzahl"),
+    MEALS(FeatureGroup.ENTRY, "Gerichte-Planer", "Plant Mahlzeiten für jeden Tag und zeigt auf der Einkaufsliste, wofür du was brauchst"),
     OCCASIONS(FeatureGroup.ENTRY, "Listen für Anlässe", "Sammelt alles für eine Feier oder den Urlaub. Vorhandene Listen bleiben sichtbar"),
     BARCODE(FeatureGroup.ENTRY, "Barcode scannen", "Artikel mit der Kamera eintragen"),
 

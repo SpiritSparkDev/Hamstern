@@ -60,6 +60,8 @@ import app.hamstern.ui.lists.ItemScreen
 import app.hamstern.ui.lists.ListScreen
 import app.hamstern.ui.lists.SharedListScreen
 import app.hamstern.ui.lists.ShopListsScreen
+import app.hamstern.ui.meals.MealScreen
+import app.hamstern.ui.meals.MealsScreen
 import app.hamstern.ui.receipt.ManualPricesScreen
 import app.hamstern.ui.receipt.ReceiptCameraScreen
 import app.hamstern.ui.receipt.ReceiptScreen
@@ -137,6 +139,8 @@ object Routes {
     const val PRICES = "prices"
     const val FEATURES = "features"
     const val SETTLEMENT = "settlement"
+    const val MEALS = "meals"
+    fun meal(id: String?, day: String) = "meal/${id ?: "new"}/$day"
     const val TEMPLATES = "templates"
     fun template(id: String) = "template/$id"
     /** [fromList]: Neue Vorlage aus den Artikeln dieser Liste. */
@@ -264,6 +268,8 @@ private fun Main(ui: Ui, data: AppData) {
                 composable(Routes.SHARED_LIST) { SharedListScreen(ui, data) }
                 composable(Routes.FEATURES) { FeaturesScreen(ui, data) }
                 composable(Routes.SETTLEMENT) { SettlementScreen(ui, data) }
+                composable(Routes.MEALS) { MealsScreen(ui, data) }
+                composable("meal/{id}/{day}") { MealScreen(ui, data, it.arguments?.getString("id").orEmpty(), it.arguments?.getString("day").orEmpty()) }
                 composable(Routes.TEMPLATES) { TemplatesScreen(ui, data) }
                 composable("template/{id}") { TemplateScreen(ui, data, it.arguments?.getString("id").orEmpty()) }
                 composable("template-edit/{id}/{list}") { TemplateEditScreen(ui, data, it.arguments?.getString("id").orEmpty(), it.arguments?.getString("list").orEmpty()) }

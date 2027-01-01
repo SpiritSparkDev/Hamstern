@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -74,12 +75,14 @@ fun ItemRow(
     currentStoreId: String? = null,
     /** Öffnet das Verschieben, über die drei Punkte vor dem Namen oder per Wischen zur Seite. */
     onMove: (() -> Unit)? = null,
+    /** Öffnet, wofür der Artikel laut Gerichte-Planer gebraucht wird. Ohne steht der Hinweis nur da. */
+    onNeeds: (() -> Unit)? = null,
 ) {
     if (onMove == null) {
-        RowContent(row, data, onCheckedChange, onClick, modifier, shopping, currentChainId, listName, mark, hint, currentStoreId, null)
+        RowContent(row, data, onCheckedChange, onClick, modifier, shopping, currentChainId, listName, mark, hint, currentStoreId, null, onNeeds)
     } else {
         SwipeToMove(onMove, modifier) {
-            RowContent(row, data, onCheckedChange, onClick, Modifier, shopping, currentChainId, listName, mark, hint, currentStoreId, onMove)
+            RowContent(row, data, onCheckedChange, onClick, Modifier, shopping, currentChainId, listName, mark, hint, currentStoreId, onMove, onNeeds)
         }
     }
 }
@@ -128,6 +131,7 @@ private fun RowContent(
     hint: String?,
     currentStoreId: String?,
     onMove: (() -> Unit)?,
+    onNeeds: (() -> Unit)?,
 ) {
     val item = row.item
     val chains = data.chains.filter { it.id in row.chainIds && it.id != currentChainId }
@@ -164,6 +168,15 @@ private fun RowContent(
                 Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            data.plan.describe(item.id)?.let { needs ->
+                Row(
+                    if (onNeeds == null) Modifier else Modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Menge anpassen", onClick = onNeeds).heightIn(min = 48.dp).padding(end = 8.dp),
+                    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+                ) {
+                    Ic(R.drawable.ic_tools_kitchen_2, null, Modifier.size(16.dp), MaterialTheme.colorScheme.primary)
+                    Text("Für $needs", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
             if (chains.isNotEmpty() || people.isNotEmpty() || adder != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     chains.forEach { ChainBadge(it.chain, only = item.onlyAtChain) }

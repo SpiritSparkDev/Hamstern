@@ -95,8 +95,9 @@ Nicht unter `/api/v1`, sondern direkt unter der Domain. Assistenten finden alles
 | `/oauth/token` | Code oder Refresh-Token gegen Tokens tauschen, PKCE (S256) ist Pflicht |
 | `/mcp` | Model Context Protocol über POST, Fassungen 2026-07-28, 2025-11-25, 2025-06-18 und 2025-03-26 |
 
-Werkzeuge: `add_items` (Artikel eintragen, ohne Laden in alle Läden, die ihn führen, Unbekanntes unter „Noch zu verteilen“), `show_lists`, `remove_items`. Private
-Listen sehen Assistenten nicht. Ein Token für Assistenten gilt nur für `/mcp`, eines der App nur für `/api/v1`.
+Werkzeuge: `add_items` (Artikel eintragen, ohne Laden in alle Läden, die ihn führen, Unbekanntes unter „Noch zu verteilen“), `show_lists`, `remove_items`.
+Für den Gerichte-Planer: `show_meals` (Plan und gespeicherte Gerichte), `plan_meals`, `change_meal`, `remove_meals` und `shop_meals`
+(fehlende Zutaten auf die Einkaufsliste, gleiche einmal mit der Summe). Private Listen sehen Assistenten nicht. Ein Token für Assistenten gilt nur für `/mcp`, eines der App nur für `/api/v1`.
 Access-Tokens gelten eine Stunde. Rate-Limit: 120 Anfragen pro Minute und IP, für die Zustimmung 10.
 
 ## Fehlercodes

@@ -4,11 +4,14 @@ import { byId, h, icon, replaceContent, toast } from './dom.js';
 import { householdDialog, joinDialog, pendingInvite } from './household.js';
 import { Book, GROUPINGS, SORTINGS, isEmptyPlace, place } from './logic.js';
 import { categoryTile } from './looks.js';
+import { describeNeeds, dayOf, needsOf } from './meals.js';
 import { badge, entryBox, itemDialog, nameDialog, paint, placePicker, sign, stepper } from './parts.js';
+import { newPlanner, needsBox } from './planner.js';
 import { Session, Sync } from './sync.js';
 import { countItems, formatQuantity, normalize, splitEntries } from './text.js';
 
 const ALL = 'alle'; // Kennung der Ansicht mit allen Artikeln
+const PLANNER = 'gerichte'; // Kennung des Gerichte-Planers
 const MAX_BOUGHT = 30;
 const MAX_ON_CARD = 6; // mehr zeigt erst die Liste selbst
 const MAX_QUICK_SHOPS = 6; // Läden zum direkten Antippen neben jedem Artikel
@@ -227,7 +230,7 @@ function render() {
   document.title = current ? `${current.name} · Hamstern` : 'Hamstern';
   if (current) {
     if (open?.key !== current.key) {
-      open = current.key === ALL ? newAllView() : newListView(current);
+      open = current.key === ALL ? newAllView() : current.key === PLANNER ? newPlanner(book, change) : newListView(current);
       byId('list').replaceChildren(...open.children);
     }
     open.render(current);
@@ -241,6 +244,7 @@ function render() {
 /** Was hinter einer Kennung steckt. `list` fehlt, solange für einen Laden noch nichts notiert ist. */
 function resolve(id) {
   if (id === ALL) return { key: ALL, name: 'Alle Artikel' };
+  if (id === PLANNER) return { key: PLANNER, name: 'Gerichte-Planer' };
   const chain = book.chain(id) ?? book.chain(book.list(id)?.default_chain_id);
   const list = book.chain(id) ? book.listForChain(id) : book.list(id);
   if (list?.is_inbox || (!list && !chain)) return null;
@@ -295,6 +299,7 @@ function renderNav(current) {
   replaceContent(byId('nav'), [
     target(row(null, 'Übersicht', icon('home'), book.undistributed.length), 'inbox', () => book.inbox),
     row(ALL, 'Alle Artikel', icon('list-details'), book.items.filter((item) => !item.checked).length),
+    row(PLANNER, 'Gerichte-Planer', icon('tools-kitchen-2'), 0, { class: 'nav-row' }),
     group('Läden', [...shops.map(shopRow), ...extra.map(listRow)], add('Laden hinzufügen', 'add-shop', () => nameDialog('Laden hinzufügen', '', 'Hinzufügen', (name) => { show(change(() => book.addShop(name)).default_chain_id); }))),
     group('Listen für Anlässe', book.occasions.filter((list) => !book.isPrivate(list.id)).map(listRow), add('Neue Liste', 'add-list', () => newList(false))),
     group('Nur für dich', personal.map(listRow), add('Neue private Liste', 'add-private', () => newList(true))),
@@ -312,7 +317,8 @@ const privateMark = () => h('span', { class: 'private' }, icon('lock'), 'privat'
 function edit(item) {
   itemDialog(book, item,
     (draft) => change(() => book.updateItem(item.id, draft)),
-    () => change(() => book.deleteItem(item.id), `${item.name} gelöscht`));
+    () => change(() => book.deleteItem(item.id), `${item.name} gelöscht`),
+    needsBox(book, item));
 }
 
 /** Eine Zeile. `list` ist die Liste, in der sie gerade steht. `compact` lässt die Mengenknöpfe weg. */
@@ -324,6 +330,7 @@ function itemRow(item, list, control, { extra, tail, compact } = {}) {
   const wishers = item.requesters.map((who) => book.person(who.person_id)?.name).filter(Boolean);
   const details = [item.note, wishers.length && `für ${wishers.join(', ')}`, occasion, extra].filter(Boolean).join(' · ');
   const amount = formatQuantity(item.quantity, item.unit);
+  const needs = !compact && describeNeeds(needsOf(book, item.id), dayOf(Date.now()));
   return h('li', {
     class: `item ${item.checked ? 'done' : ''}`, draggable: !item.checked,
     ondragstart: (event) => startDrag(event, item, list), ondragend: endDrag,
@@ -331,7 +338,8 @@ function itemRow(item, list, control, { extra, tail, compact } = {}) {
   control,
   h('button', { type: 'button', class: 'item-main', 'data-key': `edit ${item.id}`, onclick: () => edit(item) },
     categoryTile(book, item.category_id, item),
-    h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, item.name), details && h('span', { class: 'item-details' }, details)),
+    h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, item.name), details && h('span', { class: 'item-details' }, details),
+      needs && h('span', { class: 'item-details item-needs' }, icon('tools-kitchen-2'), h('span', {}, `Für ${needs}`))),
     h('span', { class: 'badges' }, item.only_at_chain ? shops.map((chain) => badge(chain, true)) : others.map((chain) => badge(chain))),
     (compact || item.checked) && amount && h('span', { class: 'amount' }, amount)),
   !compact && !item.checked && stepper(item, (quantity) => change(() => book.setQuantity(item.id, quantity))),

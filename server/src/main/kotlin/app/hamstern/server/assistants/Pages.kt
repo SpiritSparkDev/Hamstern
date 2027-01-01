@@ -18,7 +18,7 @@ fun consentPage(request: AuthorizationRequest, error: String?, email: String = "
         "$name verbinden",
         """
         <h1>$name mit Hamstern verbinden?</h1>
-        <p>Der Assistent darf dann deine gemeinsamen Listen lesen, Artikel eintragen und offene Artikel entfernen. Private Listen sieht er nicht.</p>
+        <p>Der Assistent darf dann deine gemeinsamen Listen lesen, Artikel eintragen, offene Artikel entfernen und den Gerichte-Planer lesen und ändern. Private Listen sieht er nicht.</p>
         <p class="note">Weiter geht es bei <strong>${request.host.escapeHTML()}</strong>. Trennen kannst du die Verbindung jederzeit in der App unter Einstellungen, „Eigener Server“.</p>
         $warning
         <form method="post" action="/oauth/authorize">

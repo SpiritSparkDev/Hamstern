@@ -59,6 +59,8 @@ data class Tables(
     val template: List<Template> = emptyList(),
     @SerialName("template_item") val templateItem: List<TemplateItem> = emptyList(),
     val payment: List<Payment> = emptyList(),
+    val meal: List<Meal> = emptyList(),
+    @SerialName("meal_item") val mealItem: List<MealItem> = emptyList(),
 )
 
 fun Tables.sharedOnly(): Tables {
@@ -92,6 +94,7 @@ fun Tables.sharedOnly(): Tables {
             .map { if (it.productId == null || it.productId in productIds) it else it.copy(productId = null) },
         template = templates,
         templateItem = templateItem.filter { it.templateId in templateIds },
+        mealItem = mealItem.map { if (it.itemId == null || it.itemId in itemIds) it else it.copy(itemId = null) },
         walk = walks,
         walkEvent = walkEvent.filter { it.walkId in walkIds && (it.itemId == null || it.itemId in itemIds) },
     )
@@ -212,6 +215,9 @@ class Transfer(private val db: HamsternDb) {
         val templates = newer(old.template, i.template, { it.id }, { it.updatedAt })
         dao.putTemplates(templates)
         replaceChildren(templates, { it.id }, i.templateItem, { it.templateId }, db.dao()::clearTemplateItems, dao::putTemplateItems)
+        val meals = newer(old.meal, i.meal, { it.id }, { it.updatedAt })
+        dao.putMeals(meals)
+        replaceChildren(meals, { it.id }, i.mealItem, { it.mealId }, db.dao()::clearMealItems, dao::putMealItems)
         dao.putPayments(newer(old.payment, i.payment, { it.id }, { it.updatedAt }))
     }
 
@@ -258,5 +264,7 @@ class Transfer(private val db: HamsternDb) {
         template = dao.templates(),
         templateItem = dao.templateItems(),
         payment = dao.payments(),
+        meal = dao.meals(),
+        mealItem = dao.mealItems(),
     )
 }

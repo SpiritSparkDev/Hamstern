@@ -6,6 +6,7 @@ import app.hamstern.server.assistants.ASSISTANT_RATE_LIMIT
 import app.hamstern.server.assistants.GrantService
 import app.hamstern.server.assistants.ListService
 import app.hamstern.server.assistants.McpServer
+import app.hamstern.server.assistants.MealService
 import app.hamstern.server.assistants.assistantRoutes
 import app.hamstern.server.assistants.mcpRoutes
 import app.hamstern.server.assistants.oauthRoutes
@@ -52,7 +53,7 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 
 /** Steht in /health und muss zu version in build.gradle.kts passen. */
-const val API_VERSION = "0.15.0"
+const val API_VERSION = "0.16.0"
 
 /** Mit "webseite" als Argument legt das Programm nur die Dateien der Webseite in den Ordner WEB_DIR, siehe start.sh. */
 fun main(args: Array<String>) {
@@ -79,7 +80,7 @@ fun Application.module(config: AppConfig, externalDb: Db? = null) {
     val sync = SyncService(db)
     val households = HouseholdService(db, sync)
     val grants = GrantService(db, config.refreshTokenTtl)
-    val mcp = McpServer(ListService(db))
+    val mcp = ListService(db).let { McpServer(it, MealService(db, it)) }
 
     if (config.behindProxy) install(XForwardedHeaders) { useLastProxy() }
     install(DefaultHeaders) { header("X-Content-Type-Options", "nosniff") }

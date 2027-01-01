@@ -11,7 +11,7 @@ Mindestens Android 8.0.
 - Eine Liste pro Laden im Tab „Läden“, dazu eigene Listen für Anlässe, mit Schnelleingabe („2x Hafermilch“, „500g Mehl“) und Vorschlägen
 - „Alle Artikel“ auf der Startseite zeigt alles Offene auf einmal, nach Kategorie, Laden oder Person gruppiert, sortierbar
   und filterbar (`domain/Overview.kt`, auf der Webseite `overview()` in `js/logic.js`)
-- Rund 1.900 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
+- Rund 2.450 generische Produkte in drei Kategorie-Ebenen, eigene kommen beim Benutzen dazu
 - Kategorie, Icon und Farbe für eigene Artikel, gleich beim Eintippen oder später am Artikel. Hamstern merkt sie sich
 - Artikel mit Menge, Notiz, Ketten, „Nur dort kaufen“ und „Auf Wunsch von“
 - Einkaufen: Kette oder Filiale wählen, nach Kategorie filtern. Was auf der Liste eines anderen Ladens steht, es hier
@@ -30,6 +30,8 @@ Mindestens Android 8.0.
 - Geteilten Text übernehmen, etwa eine diktierte Liste von einem KI-Assistenten, mit Vorschau (`domain/SharedList.kt`)
 - Link zu einem Online-Shop am Artikel, auch über das Teilen-Menü des Shops; Seiten werden nie abgerufen
 - Vorlagen und Rezepte, umgerechnet auf die Personenzahl
+- Gerichte-Planer: beliebig viele Mahlzeiten je Tag mit Zutaten. Gleiche Zutaten stehen einmal auf der Einkaufsliste, mit
+  der Summe und dem Hinweis, wofür sie gebraucht werden. Antippen im Laden zeigt die Mengen je Mahlzeit und ändert sie
 - Schlägt vor, was nach dem eigenen Rhythmus wieder fällig ist
 - „Gab's nicht“ schiebt einen Artikel beim Einkaufen zum nächsten Laden
 - Vergleicht die letzten Preise der Läden, auch pro Kilo oder Liter
